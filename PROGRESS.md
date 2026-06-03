@@ -180,15 +180,52 @@ Python agent connecting natural language to ESP32 hardware via Groq (Llama 3.3 7
 
 ---
 
-## Up Next
+## Phase 6 — Dashboard PoC ✅ COMPLETE
 
-### Phase 6 — Dashboard PoC
-- WebSocket JSON-RPC 2.0 server on port 8765
-- Tools: gpio_configure, gpio_write, gpio_read, pwm_configure, pwm_set_duty, pwm_stop, adc_read, manifest_get
-- FreeRTOS task structure: Core 0 (wifi + mcp_server), Core 1 (hal_executor + watchdog)
-- command_queue + response_queue (depth 16)
+**Date:** 2026-06-03
 
-### Phase 3 — Task Runtime
-### Phase 4 — Manifest Engine
-### Phase 5 — AI Agent (Python + Claude API)
-### Phase 6 — Dashboard PoC
+### What was built
+A single self-contained `dashboard.html` (~670 lines, vanilla JS, no framework,
+no build step) that talks directly to the ESP32 MCP WebSocket and renders
+controls dynamically from the live manifest.
+
+### Sections
+- **Device** — id, chip, IDF version, WiFi SSID + RSSI, heap, uptime
+- **I2C Sensors** — AHT21 temp/humidity + ENS160 AQI/TVOC/eCO2 polled every 3s
+- **ADC** — bar + millivolt readout, refreshed every 500ms (the PLAN.md
+  requirement for live voltage)
+- **GPIO** — toggles for every configured OUTPUT pin
+- **PWM** — sliders showing freq/resolution, capped at 90%
+- **Motor preset** — auto-shows when ≥2 OUTPUT pins + ≥1 PWM channel exist;
+  direction toggle + speed slider + Stop button (matches PLAN.md Phase 6
+  requirement)
+- **Running Tasks** — pause / resume / delete buttons per task
+- **Quick Deploy — Blink** — pin / on_ms / off_ms inputs, deploys asymmetric
+  toggle task
+- **Activity log** — last 80 RPC results, ok/err colour-coded
+
+### Design notes
+- Zero framework, zero build, single file — open in any browser
+- Mobile responsive (CSS grid, safe-area-insets, viewport-fit=cover)
+- WebSocket address persisted in localStorage
+- 8 s RPC timeout, auto-cleanup on socket close
+- Dashboard reads device manifest and renders appropriate controls based on
+  what pins are configured — matches PLAN.md's "non-technical user" goal
+  (the dashboard code has zero knowledge of motor drivers)
+
+### Verified
+- Open in browser → Connect → live manifest fetched
+- GPIO toggle clicks call `gpio_write`, ESP32 LED reacts
+- PWM slider changes call `pwm_set_duty` on release
+- ADC channel updates every 500ms
+- AHT21 + ENS160 readouts refresh every 3s
+- Task pause/resume/delete buttons fire correct MCP tools
+- Motor section appears automatically once direction pins + PWM are configured
+- Deploys asymmetric blink tasks identical to the agent
+
+---
+
+## All phases complete
+
+Phase 0–6 done and verified. Ready for whatever's next (voice input, more
+sensor drivers, OTA updates, a real React dashboard, multi-device, etc.)

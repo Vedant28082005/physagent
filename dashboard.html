@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>PhysAgent Dashboard</title>
+<style>
+  :root {
+    --bg:#0f1115; --panel:#171a21; --panel2:#1f242d;
+    --text:#e6e8ed; --muted:#8b95a7; --accent:#5eead4; --accent-dim:#0e6259;
+    --danger:#fb7185; --warn:#fbbf24; --ok:#34d399; --line:#262b35;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    color:var(--text);background:var(--bg);min-height:100vh;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right)
+            env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header{
+    background:linear-gradient(180deg,#191d25,#13161d);
+    border-bottom:1px solid var(--line);padding:14px 18px;
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:sticky;top:0;z-index:10;
+  }
+  header h1{font-size:16px;font-weight:600;letter-spacing:.3px}
+  header h1 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:8px;transition:.2s}
+  header h1 .dot.live{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  header h1 .dot.fail{background:var(--danger)}
+  .conn{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .conn input{
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    padding:8px 12px;border-radius:8px;font:inherit;min-width:230px;
+  }
+  button{
+    background:var(--accent);color:#062a26;border:0;
+    padding:8px 14px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;
+  }
+  button:hover{filter:brightness(1.08)}
+  button.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+  button.danger{background:var(--danger);color:#3b0a14}
+  button:disabled{opacity:.5;cursor:not-allowed}
+
+  main{max-width:1200px;margin:0 auto;padding:18px;display:grid;gap:16px;
+       grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
+  .panel{
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:16px;display:flex;flex-direction:column;gap:12px;min-height:120px;
+  }
+  .panel h2{font-size:13px;font-weight:600;color:var(--muted);
+            text-transform:uppercase;letter-spacing:1px;display:flex;align-items:center;justify-content:space-between}
+  .panel h2 .count{background:var(--panel2);padding:2px 8px;border-radius:99px;font-size:11px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}
+  .kv .k{color:var(--muted)}
+  .kv .v{font-variant-numeric:tabular-nums;text-align:right}
+  .pin-row,.task-row,.adc-row,.pwm-row{
+    background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+    padding:10px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  }
+  .pin-row .label,.task-row .label,.adc-row .label,.pwm-row .label{
+    font-weight:600;font-size:13px;flex:1 1 auto;
+  }
+  .pin-row .level{
+    font-family:ui-monospace,"SF Mono",Consolas,monospace;color:var(--muted);
+  }
+  .pin-row .level.high{color:var(--ok)}
+  .toggle{
+    appearance:none;width:42px;height:24px;background:var(--panel2);
+    border:1px solid var(--line);border-radius:99px;position:relative;cursor:pointer;flex:0 0 auto;
+  }
+  .toggle:checked{background:var(--accent-dim);border-color:var(--accent)}
+  .toggle::after{
+    content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+    background:var(--muted);transition:.2s;
+  }
+  .toggle:checked::after{transform:translateX(18px);background:var(--accent)}
+  .slider{
+    appearance:none;-webkit-appearance:none;width:100%;height:6px;
+    background:var(--panel);border:1px solid var(--line);border-radius:99px;outline:0;
+  }
+  .slider::-webkit-slider-thumb{
+    -webkit-appearance:none;width:18px;height:18px;border-radius:50%;
+    background:var(--accent);cursor:pointer;border:0;
+  }
+  .slider::-moz-range-thumb{
+    width:18px;height:18px;border-radius:50%;background:var(--accent);cursor:pointer;border:0;
+  }
+  .adc-row .bar{
+    flex:1 1 100%;height:6px;background:var(--panel);border-radius:99px;overflow:hidden;
+  }
+  .adc-row .bar > div{height:100%;background:var(--accent);transition:width .25s}
+  .adc-row .reading{font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace;color:var(--text);font-weight:600}
+
+  .sensor-block{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .stat .label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+  .stat .val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+  .stat .unit{font-size:12px;color:var(--muted);font-weight:400;margin-left:3px}
+
+  .task-row .meta{color:var(--muted);font-size:12px;width:100%}
+  .task-row .actions{display:flex;gap:6px}
+  .task-row .status{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);background:var(--panel)}
+  .task-row .status.RUNNING{color:var(--ok);border-color:#0e3a2a}
+  .task-row .status.PAUSED{color:var(--warn);border-color:#3a2c0a}
+  .task-row .status.SAFE_STATE{color:var(--danger);border-color:#3a0a14}
+
+  .deploy-form{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .deploy-form input{
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    padding:8px 10px;border-radius:8px;font:inherit;
+  }
+  .deploy-form button{grid-column:1/-1}
+
+  .log{
+    font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:11px;
+    background:#0a0c10;border:1px solid var(--line);border-radius:10px;padding:10px;
+    max-height:140px;overflow:auto;line-height:1.45;color:var(--muted);
+  }
+  .log .err{color:var(--danger)}
+  .log .ok{color:var(--ok)}
+
+  .empty{color:var(--muted);font-style:italic;font-size:13px;padding:10px}
+
+  @media (max-width:600px){
+    .deploy-form{grid-template-columns:1fr 1fr}
+    .conn input{min-width:160px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="dot" id="status-dot"></span>PhysAgent</h1>
+  <div class="conn">
+    <input id="uri" placeholder="ws://10.117.137.33:8765/ws" autocomplete="off">
+    <button id="connect-btn">Connect</button>
+  </div>
+</header>
+
+<main>
+
+  <section class="panel" id="panel-device">
+    <h2>Device</h2>
+    <div class="kv" id="device-info"><div class="empty">not connected</div></div>
+  </section>
+
+  <section class="panel" id="panel-sensors">
+    <h2>I2C Sensors <span class="count" id="sensor-count">0</span></h2>
+    <div id="sensors-body"><div class="empty">none detected</div></div>
+  </section>
+
+  <section class="panel" id="panel-adc">
+    <h2>ADC <span class="count" id="adc-count">0</span></h2>
+    <div id="adc-body"><div class="empty">no channels configured</div></div>
+  </section>
+
+  <section class="panel" id="panel-gpio">
+    <h2>GPIO <span class="count" id="gpio-count">0</span></h2>
+    <div id="gpio-body"><div class="empty">no pins configured</div></div>
+  </section>
+
+  <section class="panel" id="panel-pwm">
+    <h2>PWM <span class="count" id="pwm-count">0</span></h2>
+    <div id="pwm-body"><div class="empty">no channels configured</div></div>
+  </section>
+
+  <section class="panel" id="panel-motor" hidden>
+    <h2>Motor</h2>
+    <div class="kv">
+      <div class="k">Direction</div>
+      <div class="v">
+        <input type="checkbox" id="motor-dir" class="toggle">
+        <span id="motor-dir-label" style="margin-left:8px">forward</span>
+      </div>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span style="color:var(--muted)">Speed</span>
+        <span id="motor-speed-val" style="font-variant-numeric:tabular-nums">0%</span>
+      </div>
+      <input type="range" min="0" max="90" value="0" class="slider" id="motor-speed">
+    </div>
+    <button class="secondary" id="motor-stop">Stop motor</button>
+    <small style="color:var(--muted)">Direction pins inferred from first two configured GPIO outputs; PWM channel 0.</small>
+  </section>
+
+  <section class="panel" id="panel-tasks">
+    <h2>Running Tasks <span class="count" id="task-count">0</span></h2>
+    <div id="tasks-body"><div class="empty">no tasks running</div></div>
+  </section>
+
+  <section class="panel" id="panel-deploy">
+    <h2>Quick Deploy — Blink</h2>
+    <div class="deploy-form">
+      <input id="blink-pin"      type="number" placeholder="pin" value="2" min="0" max="39">
+      <input id="blink-on-ms"    type="number" placeholder="on ms" value="500" min="1" max="60000">
+      <input id="blink-off-ms"   type="number" placeholder="off ms" value="500" min="1" max="60000">
+      <button id="blink-deploy">Deploy blink</button>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-log" style="grid-column:1/-1">
+    <h2>Activity</h2>
+    <div class="log" id="log"></div>
+  </section>
+
+</main>
+
+<script>
+// ─────────────────────────────────────────────────────────────────────────────
+//  PhysAgent Dashboard — single-file, no framework, no build step.
+//  Talks directly to the ESP32 MCP server over WebSocket JSON-RPC.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const $ = id => document.getElementById(id);
+const html = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let ws = null;
+let rpcId = 0;
+const pending = new Map();   // id -> {resolve, reject, t}
+let manifestTimer = null;
+let adcTimer      = null;
+let sensorTimer   = null;
+let lastManifest  = null;
+
+// ── connection ───────────────────────────────────────────────────────────────
+
+const defaultUri = localStorage.getItem("physagent.uri") || "ws://10.117.137.33:8765/ws";
+$("uri").value = defaultUri;
+
+function setStatus(state) {
+  const dot = $("status-dot");
+  dot.className = "dot " + state;        // live | fail | (off)
+}
+
+function log(msg, cls="") {
+  const el = $("log");
+  const ts = new Date().toLocaleTimeString();
+  el.innerHTML = `<div class="${cls}">[${ts}] ${html(msg)}</div>` + el.innerHTML;
+  // Cap log at 80 lines
+  while (el.children.length > 80) el.removeChild(el.lastChild);
+}
+
+async function rpc(method, params = {}) {
+  if (!ws || ws.readyState !== 1) throw new Error("not connected");
+  const id = ++rpcId;
+  const msg = JSON.stringify({jsonrpc:"2.0", id, method, params});
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error("rpc timeout"));
+    }, 8000);
+    pending.set(id, {resolve, reject, t});
+    ws.send(msg);
+  });
+}
+
+async function tool(name, args = {}) {
+  return rpc("tools/call", {name, arguments: args});
+}
+
+function connect() {
+  const uri = $("uri").value.trim();
+  if (!uri) return;
+  localStorage.setItem("physagent.uri", uri);
+
+  disconnect();
+  setStatus("");
+  $("connect-btn").disabled = true;
+  $("connect-btn").textContent = "Connecting...";
+  log("connecting to " + uri);
+
+  try {
+    ws = new WebSocket(uri);
+  } catch (e) {
+    log("connect failed: " + e.message, "err");
+    setStatus("fail");
+    $("connect-btn").disabled = false;
+    $("connect-btn").textContent = "Connect";
+    return;
+  }
+
+  ws.onopen = async () => {
+    log("websocket open", "ok");
+    setStatus("live");
+    $("connect-btn").textContent = "Disconnect";
+    $("connect-btn").disabled = false;
+
+    try {
+      await rpc("initialize", {});
+    } catch (e) { /* MCP initialize is optional */ }
+
+    pollManifestNow();
+    manifestTimer = setInterval(pollManifestNow, 2000);
+    adcTimer      = setInterval(pollADC,        500);
+    sensorTimer   = setInterval(pollSensors,    3000);
+  };
+
+  ws.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.id != null && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(p.t);
+      if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else           p.resolve(msg.result);
+    }
+  };
+
+  ws.onclose = () => {
+    log("websocket closed");
+    setStatus("fail");
+    $("connect-btn").textContent = "Connect";
+    $("connect-btn").disabled = false;
+    stopPolling();
+  };
+
+  ws.onerror = () => {
+    log("websocket error", "err");
+    setStatus("fail");
+  };
+}
+
+function disconnect() {
+  stopPolling();
+  if (ws) {
+    try { ws.close(); } catch {}
+    ws = null;
+  }
+}
+
+function stopPolling() {
+  for (const t of [manifestTimer, adcTimer, sensorTimer]) if (t) clearInterval(t);
+  manifestTimer = adcTimer = sensorTimer = null;
+}
+
+$("connect-btn").addEventListener("click", () => {
+  if (ws && ws.readyState === 1) disconnect();
+  else                            connect();
+});
+$("uri").addEventListener("keydown", e => { if (e.key === "Enter") connect(); });
+
+// ── manifest polling + rendering ─────────────────────────────────────────────
+
+async function pollManifestNow() {
+  try {
+    const m = await tool("manifest_get");
+    lastManifest = m;
+    renderDevice(m.device || {});
+    renderGPIO  (m.configured_gpio || []);
+    renderPWM   (m.configured_pwm  || []);
+    renderADC   (m.configured_adc  || []);
+    renderTasks (m.running_tasks   || []);
+    renderMotorPanel(m);
+    renderSensorsHeader(m.i2c || []);
+  } catch (e) {
+    log("manifest poll failed: " + e.message, "err");
+  }
+}
+
+function renderDevice(d) {
+  const rows = [
+    ["ID",         d.id || "?"],
+    ["Chip",       (d.chip || "?") + (d.cores ? `  (${d.cores} cores)` : "")],
+    ["IDF",        d.idf_version || "?"],
+    ["Firmware",   d.firmware_version || "?"],
+    ["WiFi",       d.wifi_ssid + (d.wifi_rssi != null ? `  (${d.wifi_rssi} dBm)` : "")],
+    ["Free heap",  ((d.free_heap_bytes || 0) / 1024).toFixed(1) + " KB"],
+    ["Uptime",     fmtUptime(d.uptime_ms || 0)],
+  ];
+  $("device-info").innerHTML = rows.map(([k,v]) =>
+    `<div class="k">${html(String(k))}</div><div class="v">${html(String(v))}</div>`
+  ).join("");
+}
+
+function fmtUptime(ms) {
+  const s = Math.floor(ms/1000);
+  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), ss = s%60;
+  return h ? `${h}h ${m}m ${ss}s` : m ? `${m}m ${ss}s` : `${ss}s`;
+}
+
+function renderGPIO(pins) {
+  $("gpio-count").textContent = pins.length;
+  const body = $("gpio-body");
+  if (!pins.length) { body.innerHTML = `<div class="empty">no pins configured</div>`; return; }
+  body.innerHTML = pins.map(p => {
+    const isOutput = (p.mode || "").includes("OUTPUT");
+    const lvl = p.level == null ? "—" : (p.level ? "HIGH" : "LOW");
+    const lvlClass = p.level === 1 ? "high" : "";
+    return `<div class="pin-row" data-pin="${p.pin}">
+      <span class="label">Pin ${p.pin}</span>
+      <span class="level ${lvlClass}">${html(p.mode||"?")} · ${lvl}</span>
+      ${isOutput ? `<input type="checkbox" class="toggle gpio-toggle"
+                          ${p.level===1?"checked":""}
+                          data-pin="${p.pin}">` : ""}
+    </div>`;
+  }).join("");
+  body.querySelectorAll(".gpio-toggle").forEach(el => {
+    el.addEventListener("change", async e => {
+      const pin   = +e.target.dataset.pin;
+      const level = e.target.checked ? 1 : 0;
+      try {
+        await tool("gpio_write", {pin, level});
+        log(`gpio pin ${pin} → ${level?"HIGH":"LOW"}`, "ok");
+      } catch (err) {
+        log(`gpio_write pin ${pin}: ${err.message}`, "err");
+        e.target.checked = !e.target.checked;
+      }
+    });
+  });
+}
+
+function renderPWM(channels) {
+  $("pwm-count").textContent = channels.length;
+  const body = $("pwm-body");
+  if (!channels.length) { body.innerHTML = `<div class="empty">no channels configured</div>`; return; }
+  body.innerHTML = channels.map(c => `
+    <div class="pwm-row">
+      <div style="display:flex;justify-content:space-between;width:100%">
+        <span class="label">Ch ${c.channel} · pin ${c.pin}</span>
+        <span style="color:var(--muted);font-size:12px">${c.freq_hz}Hz · ${c.resolution_bits}bit</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;width:100%;align-items:center">
+        <span style="color:var(--muted)">Duty</span>
+        <span class="pwm-val" data-ch="${c.channel}"
+              style="font-variant-numeric:tabular-nums">${(c.duty_percent||0).toFixed(1)}%</span>
+      </div>
+      <input type="range" min="0" max="90" step="1" value="${c.duty_percent||0}"
+             class="slider pwm-slider" data-ch="${c.channel}">
+    </div>
+  `).join("");
+  body.querySelectorAll(".pwm-slider").forEach(el => {
+    el.addEventListener("input", e => {
+      const val = +e.target.value;
+      const ch  = +e.target.dataset.ch;
+      body.querySelector(`.pwm-val[data-ch="${ch}"]`).textContent = val + "%";
+    });
+    el.addEventListener("change", async e => {
+      const ch  = +e.target.dataset.ch;
+      const val = +e.target.value;
+      try {
+        await tool("pwm_set_duty", {channel: ch, duty_percent: val});
+        log(`pwm ch${ch} duty → ${val}%`, "ok");
+      } catch (err) {
+        log(`pwm_set_duty ch${ch}: ${err.message}`, "err");
+      }
+    });
+  });
+}
+
+function renderADC(channels) {
+  $("adc-count").textContent = channels.length;
+  const body = $("adc-body");
+  if (!channels.length) { body.innerHTML = `<div class="empty">no channels configured</div>`; return; }
+  body.innerHTML = channels.map(c => `
+    <div class="adc-row">
+      <span class="label">Ch ${c.channel}</span>
+      <span style="color:var(--muted);font-size:12px">${html(c.attenuation||"")}</span>
+      <span class="reading" data-ch="${c.channel}">— mV</span>
+      <div class="bar"><div data-bar="${c.channel}" style="width:0"></div></div>
+    </div>
+  `).join("");
+}
+
+async function pollADC() {
+  if (!lastManifest) return;
+  const chans = lastManifest.configured_adc || [];
+  for (const c of chans) {
+    try {
+      const r = await tool("adc_read", {channel: c.channel,
+                                         attenuation: (c.attenuation||"").startsWith("11") ? "11db" :
+                                                       (c.attenuation||"").startsWith("6")  ? "6db"  : "0db"});
+      const val = r.millivolts;
+      const cell = document.querySelector(`.reading[data-ch="${c.channel}"]`);
+      const bar  = document.querySelector(`[data-bar="${c.channel}"]`);
+      if (cell) cell.textContent = (val != null ? val + " mV" : "—");
+      if (bar)  bar.style.width  = Math.max(0, Math.min(100, (val||0)/3300*100)) + "%";
+    } catch {} // silent — slow ESP32 + 500ms is tight
+  }
+}
+
+function renderTasks(tasks) {
+  $("task-count").textContent = tasks.length;
+  const body = $("tasks-body");
+  if (!tasks.length) { body.innerHTML = `<div class="empty">no tasks running</div>`; return; }
+  body.innerHTML = tasks.map(t => `
+    <div class="task-row">
+      <span class="label">${html(t.task_id)}</span>
+      <span class="status ${t.status}">${t.status}</span>
+      <div class="actions">
+        ${t.status === "RUNNING"
+          ? `<button class="secondary task-act" data-act="pause"  data-id="${html(t.task_id)}">Pause</button>`
+          : `<button class="secondary task-act" data-act="resume" data-id="${html(t.task_id)}">Resume</button>`}
+        <button class="danger task-act" data-act="delete" data-id="${html(t.task_id)}">Delete</button>
+      </div>
+      <div class="meta">${html(t.description || "")} — uptime ${fmtUptime(t.uptime_ms||0)}</div>
+    </div>
+  `).join("");
+  body.querySelectorAll(".task-act").forEach(el => {
+    el.addEventListener("click", async e => {
+      const id  = e.target.dataset.id;
+      const act = e.target.dataset.act;
+      const map = {pause:"task_pause", resume:"task_resume", delete:"task_delete"};
+      try {
+        await tool(map[act], {task_id: id});
+        log(`${act} ${id}`, "ok");
+        pollManifestNow();
+      } catch (err) {
+        log(`${act} ${id}: ${err.message}`, "err");
+      }
+    });
+  });
+}
+
+// ── Motor preset (renders if at least 2 OUTPUT pins and 1 PWM channel) ──────
+
+function renderMotorPanel(m) {
+  const outs = (m.configured_gpio || []).filter(p => (p.mode||"").includes("OUTPUT"));
+  const pwms = m.configured_pwm  || [];
+  const show = outs.length >= 2 && pwms.length >= 1;
+  $("panel-motor").hidden = !show;
+}
+
+$("motor-dir").addEventListener("change", async e => {
+  $("motor-dir-label").textContent = e.target.checked ? "reverse" : "forward";
+  await driveMotor();
+});
+$("motor-speed").addEventListener("input", e => {
+  $("motor-speed-val").textContent = e.target.value + "%";
+});
+$("motor-speed").addEventListener("change", driveMotor);
+$("motor-stop").addEventListener("click", async () => {
+  $("motor-speed").value = 0;
+  $("motor-speed-val").textContent = "0%";
+  try {
+    await tool("pwm_set_duty", {channel: 0, duty_percent: 0});
+    log("motor stop", "ok");
+  } catch (err) { log("motor stop: " + err.message, "err"); }
+});
+
+async function driveMotor() {
+  if (!lastManifest) return;
+  const outs = (lastManifest.configured_gpio || []).filter(p => (p.mode||"").includes("OUTPUT"));
+  if (outs.length < 2) return;
+  const reverse = $("motor-dir").checked;
+  const duty    = +$("motor-speed").value;
+  const a = outs[0].pin, b = outs[1].pin;
+  try {
+    await tool("gpio_write",  {pin: a, level: reverse ? 0 : 1});
+    await tool("gpio_write",  {pin: b, level: reverse ? 1 : 0});
+    await tool("pwm_set_duty",{channel: 0, duty_percent: duty});
+    log(`motor ${reverse?"rev":"fwd"} ${duty}% (pins ${a}/${b}, PWM 0)`, "ok");
+  } catch (err) {
+    log("motor drive: " + err.message, "err");
+  }
+}
+
+// ── Sensors (AHT21 + ENS160) ────────────────────────────────────────────────
+
+function renderSensorsHeader(busList) {
+  const found = (busList[0] || {}).devices || [];
+  $("sensor-count").textContent = found.length;
+  if (!found.length) {
+    $("sensors-body").innerHTML = `<div class="empty">none detected — call read sensors via the agent or run i2c_init</div>`;
+  }
+}
+
+async function pollSensors() {
+  if (!lastManifest) return;
+  const bus = (lastManifest.i2c || [])[0];
+  if (!bus) return;
+  const has21  = (bus.devices||[]).includes("0x38");
+  const has160 = (bus.devices||[]).includes("0x53");
+  if (!has21 && !has160) return;
+
+  const stats = [];
+
+  if (has21) {
+    try {
+      await tool("i2c_write", {address: 56, data: [190,8,0]});
+      await tool("i2c_write", {address: 56, data: [172,51,0]});
+      await new Promise(r => setTimeout(r, 90));
+      const r = await tool("i2c_read",  {address: 56, length: 6});
+      const b = r.bytes || [0,0,0,0,0,0];
+      if (b.length === 6 && !(b[0] & 0x80)) {
+        const h_raw = (b[1] << 12) | (b[2] << 4) | (b[3] >> 4);
+        const t_raw = ((b[3] & 0xF) << 16) | (b[4] << 8) | b[5];
+        const humidity = h_raw / 1048576 * 100;
+        const tempC    = t_raw / 1048576 * 200 - 50;
+        stats.push(["Temp", tempC.toFixed(1), "°C"]);
+        stats.push(["Humidity", humidity.toFixed(1), "%"]);
+      }
+    } catch {}
+  }
+
+  if (has160) {
+    try {
+      await tool("i2c_write", {address: 83, data: [16, 2]});
+      await tool("i2c_write", {address: 83, data: [33]});
+      const aqi  = await tool("i2c_read", {address: 83, length: 1});
+      await tool("i2c_write", {address: 83, data: [34]});
+      const tvoc = await tool("i2c_read", {address: 83, length: 2});
+      await tool("i2c_write", {address: 83, data: [36]});
+      const eco2 = await tool("i2c_read", {address: 83, length: 2});
+      const ab = aqi.bytes  || [0];
+      const tb = tvoc.bytes || [0,0];
+      const eb = eco2.bytes || [0,0];
+      stats.push(["AQI", ab[0], ""]);
+      stats.push(["TVOC", tb[0] + tb[1]*256, "ppb"]);
+      stats.push(["eCO2", eb[0] + eb[1]*256, "ppm"]);
+    } catch {}
+  }
+
+  if (stats.length) {
+    $("sensors-body").innerHTML =
+      `<div class="sensor-block">` +
+      stats.map(([k,v,u]) =>
+        `<div class="stat"><div class="label">${html(k)}</div>
+         <div class="val">${html(String(v))}<span class="unit">${html(u)}</span></div></div>`
+      ).join("") + `</div>`;
+  }
+}
+
+// ── Quick deploy: blink ─────────────────────────────────────────────────────
+
+$("blink-deploy").addEventListener("click", async () => {
+  const pin    = +$("blink-pin").value;
+  const on_ms  = +$("blink-on-ms").value;
+  const off_ms = +$("blink-off-ms").value;
+  if (!Number.isFinite(pin) || pin < 0 || pin > 39) { log("invalid pin", "err"); return; }
+  if (on_ms < 1 || off_ms < 1) { log("on/off must be ≥ 1ms", "err"); return; }
+
+  const task = {
+    task_id: `pin_${pin}`,
+    version: 1,
+    description: `Blink pin ${pin} (on=${on_ms}ms off=${off_ms}ms)`,
+    sources: [],
+    actions: [
+      {id:"cfg", type:"gpio_configure", pin, mode:"OUTPUT", pull:"NONE"}
+    ],
+    conditions: [],
+    toggle: {pin, on_ms, off_ms},
+    safety: {
+      max_pwm_duty: 90.0,
+      safe_state_on_disconnect: [{type:"gpio_write", pin, level: 0}]
+    }
+  };
+  try {
+    await tool("task_delete", {task_id: `pin_${pin}`});
+  } catch {}
+  try {
+    const r = await tool("task_deploy", {task_definition_json: JSON.stringify(task)});
+    if (r.success) {
+      log(`deployed blink pin_${pin}`, "ok");
+      pollManifestNow();
+    } else {
+      log(`deploy failed: ${r.error || "unknown"}`, "err");
+    }
+  } catch (err) {
+    log("task_deploy: " + err.message, "err");
+  }
+});
+
+// ── kick off if URI is preset and the page is loaded fresh ──────────────────
+
+if (location.search.includes("autoconnect=1")) connect();
+</script>
+
+</body>
+</html>
