@@ -582,7 +582,17 @@ async def try_direct_command(ws, user_input: str):
     pins = []
     period = None
 
-    if ("blink" in s or "toggle" in s) and not STOP_VERB:
+    # Asymmetric keywords → skip Layer 1 so the LLM intent extractor (Layer 2)
+    # can route to dispatch with on_ms/off_ms. Layer 1 here only handles
+    # symmetric blink.
+    ASYMMETRIC = re.search(
+        r"\b(on\s*time|off\s*time|on\s*for|off\s*for|"
+        r"\d+\s*ms\s*(?:on|off|pulse|high|low)|pulse|duty|"
+        r"reduce.*(?:on|off)|change.*(?:on|off))\b", s
+    )
+    if ASYMMETRIC:
+        pass  # fall through; Layer 2 will handle it
+    elif ("blink" in s or "toggle" in s) and not STOP_VERB:
         pins = [int(p) for p in re.findall(r"pin\s*(\d+)", s)]
         if not pins and "led" in s:
             pins = [2]   # onboard LED
