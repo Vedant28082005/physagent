@@ -1,0 +1,28 @@
+idf_component_register(
+    SRCS
+        "main.cpp"
+        "hal/hal_gpio.cpp"
+        "hal/hal_pwm.cpp"
+        "hal/hal_adc.cpp"
+        "hal/hal_i2c.cpp"
+        "mcp/mcp_server.cpp"
+        "mcp/mcp_tools.cpp"
+        "runtime/task_runtime.cpp"
+        "manifest/manifest_engine.cpp"
+    INCLUDE_DIRS
+        "."
+        "hal"
+        "mcp"
+        "runtime"
+        "manifest"
+    REQUIRES
+        nvs_flash
+        esp_wifi
+        esp_netif
+        esp_event
+        esp_http_server
+        driver
+        esp_adc
+        json
+        esp_timer
+)

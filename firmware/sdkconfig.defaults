@@ -1,0 +1,12 @@
+# WiFi credentials — edit before building
+CONFIG_EXAMPLE_WIFI_SSID="your_ssid_here"
+CONFIG_EXAMPLE_WIFI_PASS="your_password_here"
+
+# Enable WebSocket support in esp_http_server
+CONFIG_HTTPD_WS_SUPPORT=y
+
+# Increase main task stack for C++ (esp_http_server needs room)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Log level
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

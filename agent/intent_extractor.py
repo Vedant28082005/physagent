@@ -1,0 +1,161 @@
+"""
+Layer 2 — Constrained intent extraction.
+
+Calls llama3-groq-tool-use:8b with a tightly constrained system prompt that
+forces JSON-only output. Python then builds all complex tool calls — the model
+never generates task_deploy JSON or any nested structures.
+"""
+import json
+import re
+import ollama
+
+MODEL = "llama3-groq-tool-use:8b"
+
+SYSTEM_PROMPT = """You are an intent extractor for a hardware control agent.
+
+You MUST output ONLY a single valid JSON object. No prose. No explanation. No markdown. No code fences. No backticks. Just the raw JSON object.
+
+The JSON must have an "action" field. Valid actions are:
+- gpio_set        : set a GPIO pin high or low
+- gpio_read       : read a GPIO pin's level
+- adc_read        : read an analog channel
+- read_sensors    : read I2C sensors (AHT21 + ENS160)
+- blink           : make pins blink periodically
+- motor_run       : run a DC motor with direction and speed
+- list_tasks      : list running tasks
+- pause_task      : pause a running task
+- resume_task     : resume a paused task
+- delete_task     : delete one or more tasks
+- status          : show device manifest
+- unknown         : input cannot be mapped to any action
+
+Schema for each action:
+
+gpio_set:        {"action":"gpio_set","pins":[<int>,...],"level":0|1}
+gpio_read:       {"action":"gpio_read","pins":[<int>,...]}
+adc_read:        {"action":"adc_read","pins":[<channel_int>]}
+read_sensors:    {"action":"read_sensors"}
+blink:           {"action":"blink","pins":[<int>,...],"period_ms":<int>}
+motor_run:       {"action":"motor_run","pins":[<dirA>,<dirB>,<pwmPin>],"direction":"forward"|"reverse","duty_percent":<float>}
+list_tasks:      {"action":"list_tasks"}
+pause_task:      {"action":"pause_task","target_task":"<task_id>"}
+resume_task:     {"action":"resume_task","target_task":"<task_id>"}
+delete_task:     {"action":"delete_task","target_task":"<task_id>" | "all"}
+status:          {"action":"status"}
+unknown:         {"action":"unknown"}
+
+Examples:
+
+input: pin 2 on
+output: {"action":"gpio_set","pins":[2],"level":1}
+
+input: turn off led
+output: {"action":"gpio_set","pins":[2],"level":0}
+
+input: read pin 4
+output: {"action":"gpio_read","pins":[4]}
+
+input: read adc channel 0
+output: {"action":"adc_read","pins":[0]}
+
+input: read sensors
+output: {"action":"read_sensors"}
+
+input: blink pin 4 every 2 seconds
+output: {"action":"blink","pins":[4],"period_ms":2000}
+
+input: blink pin 2 and pin 5 every 1 second
+output: {"action":"blink","pins":[2,5],"period_ms":1000}
+
+input: now every 3 seconds
+output: {"action":"blink","pins":[<LAST_PINS>],"period_ms":3000}
+
+input: motor driver on d23 d24 pwm d25 run forward at 60 percent
+output: {"action":"motor_run","pins":[23,24,25],"direction":"forward","duty_percent":60.0}
+
+input: slow it down to 30 percent
+output: {"action":"motor_run","pins":[<LAST_PINS>],"direction":"forward","duty_percent":30.0}
+
+input: stop the motor
+output: {"action":"motor_run","pins":[<LAST_PINS>],"direction":"forward","duty_percent":0.0}
+
+input: list tasks
+output: {"action":"list_tasks"}
+
+input: delete all tasks
+output: {"action":"delete_task","target_task":"all"}
+
+input: stop blinking pin 2
+output: {"action":"pause_task","target_task":"pin_2"}
+
+input: resume pin 2
+output: {"action":"resume_task","target_task":"pin_2"}
+
+input: status
+output: {"action":"status"}
+
+input: tell me a joke
+output: {"action":"unknown"}
+
+input: hello there
+output: {"action":"unknown"}
+
+Remember: output ONLY the JSON object, nothing else."""
+
+
+def _strip_fences(s: str) -> str:
+    """Remove markdown code fences and backticks the model may add."""
+    s = s.strip()
+    # Strip ```json ... ``` or ``` ... ```
+    s = re.sub(r"^```(?:json)?\s*", "", s)
+    s = re.sub(r"\s*```\s*$", "", s)
+    s = s.strip("`").strip()
+    # If there's prose around it, extract the first {...} block
+    m = re.search(r"\{.*\}", s, re.DOTALL)
+    if m:
+        s = m.group(0)
+    return s
+
+
+def extract_intent(user_input: str, last_pins: list = None) -> dict:
+    """
+    Extract a structured intent JSON from natural-language input.
+
+    Returns a dict with at least an "action" field. On any parse failure,
+    returns {"action": "unknown"} — never raises.
+    """
+    user_msg = user_input.strip()
+    if last_pins:
+        user_msg = f"{user_msg}\n\n[CONTEXT: last_pins = {last_pins}]"
+
+    try:
+        response = ollama.chat(
+            model=MODEL,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user",   "content": user_msg},
+            ],
+            options={
+                "temperature": 0,
+                "num_gpu":     99,
+                "num_ctx":     4096,
+            },
+        )
+    except Exception as e:
+        print(f"[intent_extractor] ollama call failed: {e}")
+        return {"action": "unknown"}
+
+    raw = response.get("message", {}).get("content", "")
+    cleaned = _strip_fences(raw)
+
+    # Replace <LAST_PINS> placeholder the model may have echoed from examples
+    if "<LAST_PINS>" in cleaned and last_pins:
+        cleaned = cleaned.replace("<LAST_PINS>", ",".join(str(p) for p in last_pins))
+
+    try:
+        intent = json.loads(cleaned)
+        if not isinstance(intent, dict) or "action" not in intent:
+            return {"action": "unknown"}
+        return intent
+    except json.JSONDecodeError:
+        return {"action": "unknown"}

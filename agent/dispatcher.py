@@ -1,0 +1,270 @@
+"""
+Layer 3 — Intent dispatcher.
+
+Takes the parsed intent dict from intent_extractor and the WebSocket connection,
+and executes the correct sequence of ESP32 MCP tool calls. The LLM is not
+involved here at all — only deterministic Python.
+"""
+import asyncio
+import json
+
+# Re-use the existing helpers from agent.py
+from agent          import mcp_call, identify_i2c_devices, _STATE
+from task_builders  import build_blink_task, build_motor_task
+
+
+# ── small response helpers ─────────────────────────────────────────────────────
+
+def _fmt_manifest(m: dict) -> str:
+    dev = m.get("device", {})
+    return (
+        f"Device {dev.get('id','?')}  heap={dev.get('free_heap_bytes','?')}B  "
+        f"wifi={dev.get('wifi_ssid','?')}\n"
+        f"GPIO:  {m.get('configured_gpio', [])}\n"
+        f"PWM:   {m.get('configured_pwm',  [])}\n"
+        f"ADC:   {m.get('configured_adc',  [])}\n"
+        f"I2C:   {m.get('i2c',             [])}\n"
+        f"Tasks: {m.get('running_tasks',   [])}"
+    )
+
+
+# ── Main dispatch entry ────────────────────────────────────────────────────────
+
+async def dispatch(ws, intent: dict) -> str:
+    """
+    Execute the intent against the ESP32. Returns a human-readable result string.
+    Always returns a string; never raises.
+    """
+    if not isinstance(intent, dict):
+        return "I did not understand that. Try rephrasing."
+
+    action = intent.get("action", "unknown")
+
+    # ── gpio_set ──────────────────────────────────────────────────────────────
+    if action == "gpio_set":
+        pins  = intent.get("pins", [])
+        level = int(intent.get("level", 0))
+        if not pins:
+            return "gpio_set: no pins specified."
+        results = []
+        for p in pins:
+            p = int(p)
+            await mcp_call(ws, "gpio_configure",
+                           {"pin": p, "mode": "OUTPUT", "pull": "NONE"})
+            r = await mcp_call(ws, "gpio_write", {"pin": p, "level": level})
+            results.append(f"pin {p}={'HIGH' if level else 'LOW'} "
+                           f"{'✓' if r.get('success') else '✗'}")
+        _STATE["last_pins"] = [int(p) for p in pins]
+        return " | ".join(results)
+
+    # ── gpio_read ─────────────────────────────────────────────────────────────
+    if action == "gpio_read":
+        pins = intent.get("pins", [])
+        if not pins:
+            return "gpio_read: no pins specified."
+        results = []
+        for p in pins:
+            p = int(p)
+            await mcp_call(ws, "gpio_configure",
+                           {"pin": p, "mode": "INPUT", "pull": "NONE"})
+            r = await mcp_call(ws, "gpio_read", {"pin": p})
+            results.append(f"pin {p} = {r.get('level')}")
+        _STATE["last_pins"] = [int(p) for p in pins]
+        return " | ".join(results)
+
+    # ── adc_read ──────────────────────────────────────────────────────────────
+    if action == "adc_read":
+        pins = intent.get("pins", [])
+        if not pins:
+            return "adc_read: no channel specified."
+        ch = int(pins[0])
+        r  = await mcp_call(ws, "adc_read",
+                            {"channel": ch, "attenuation": "11db"})
+        return f"ADC ch{ch} = {r.get('millivolts')}mV (raw {r.get('raw')})"
+
+    # ── read_sensors ──────────────────────────────────────────────────────────
+    if action == "read_sensors":
+        sda = _STATE.get("i2c_sda", 21)
+        scl = _STATE.get("i2c_scl", 22)
+        await mcp_call(ws, "i2c_init", {"sda_pin": sda, "scl_pin": scl})
+        scan = await mcp_call(ws, "i2c_scan", {})
+        devs = scan.get("devices", [])
+        identified = await identify_i2c_devices(ws, devs)
+        lines = [f"I2C SDA={sda} SCL={scl}  detected: "
+                 + ", ".join(f"{a}={n}" for a, n in identified.items())]
+
+        # AHT21 @ 0x38
+        if "0x38" in devs:
+            await mcp_call(ws, "i2c_write", {"address": 56, "data": [190, 8, 0]})
+            await mcp_call(ws, "i2c_write", {"address": 56, "data": [172, 51, 0]})
+            await asyncio.sleep(0.1)
+            r = await mcp_call(ws, "i2c_read", {"address": 56, "length": 6})
+            b = r.get("bytes", [0] * 6)
+            if len(b) == 6 and not (b[0] & 0x80):
+                h_raw = (b[1] << 12) | (b[2] << 4) | (b[3] >> 4)
+                t_raw = ((b[3] & 0xF) << 16) | (b[4] << 8) | b[5]
+                humidity    = h_raw / 1048576 * 100
+                temperature = t_raw / 1048576 * 200 - 50
+                lines.append(f"AHT21:  {temperature:.1f}°C  {humidity:.1f}%RH")
+            else:
+                lines.append(f"AHT21:  busy/bad data {b}")
+
+        # ENS160 @ 0x53
+        if "0x53" in devs:
+            await mcp_call(ws, "i2c_write", {"address": 83, "data": [16, 2]})
+            await asyncio.sleep(0.05)
+            await mcp_call(ws, "i2c_write", {"address": 83, "data": [33]})
+            aqi  = await mcp_call(ws, "i2c_read", {"address": 83, "length": 1})
+            await mcp_call(ws, "i2c_write", {"address": 83, "data": [34]})
+            tvoc = await mcp_call(ws, "i2c_read", {"address": 83, "length": 2})
+            await mcp_call(ws, "i2c_write", {"address": 83, "data": [36]})
+            eco2 = await mcp_call(ws, "i2c_read", {"address": 83, "length": 2})
+            ab  = aqi.get("bytes",  [0])
+            tb  = tvoc.get("bytes", [0, 0])
+            eb  = eco2.get("bytes", [0, 0])
+            lines.append(f"ENS160: AQI={ab[0]}  TVOC={tb[0]+tb[1]*256}ppb  "
+                         f"eCO2={eb[0]+eb[1]*256}ppm")
+
+        return "\n".join(lines)
+
+    # ── blink ─────────────────────────────────────────────────────────────────
+    if action == "blink":
+        pins = intent.get("pins", [])
+        if not pins and _STATE.get("last_pins"):
+            pins = _STATE["last_pins"]
+        if not pins:
+            return "blink: no pins specified."
+        period_ms = int(intent.get("period_ms", 1000))
+        on_ms     = intent.get("on_ms")
+        off_ms    = intent.get("off_ms")
+
+        # Configure pins
+        for p in pins:
+            await mcp_call(ws, "gpio_configure",
+                           {"pin": int(p), "mode": "OUTPUT", "pull": "NONE"})
+
+        # Redeploy: delete any existing task on each pin first
+        deploys = build_blink_task(pins, period_ms,
+                                     on_ms=on_ms, off_ms=off_ms)
+        results = []
+        for i, p in enumerate(pins):
+            tid = f"pin_{int(p)}"
+            await mcp_call(ws, "task_delete", {"task_id": tid})
+            await asyncio.sleep(0.08)
+            r = await mcp_call(ws, "task_deploy", deploys[i])
+            results.append(f"{tid} {'✓' if r.get('success') else '✗'}")
+
+        _STATE["last_pins"]      = [int(p) for p in pins]
+        _STATE["last_period_ms"] = period_ms
+        _STATE["last_on_ms"]     = on_ms
+        _STATE["last_off_ms"]    = off_ms
+        _STATE["last_tasks"]     = [f"pin_{int(p)}" for p in pins]
+
+        if on_ms is not None or off_ms is not None:
+            return (f"Blinking pin(s) {pins} on={on_ms}ms off={off_ms}ms "
+                    f"(asymmetric): " + ", ".join(results))
+        return (f"Blinking pin(s) {pins} every {period_ms}ms "
+                f"(concurrent, survives reboot): " + ", ".join(results))
+
+    # ── motor_run ─────────────────────────────────────────────────────────────
+    if action == "motor_run":
+        pins = intent.get("pins", [])
+        if (not pins or len(pins) < 3) and _STATE.get("last_motor_pins"):
+            pins = _STATE["last_motor_pins"]
+        if not pins or len(pins) < 3:
+            return ("motor_run: need 3 pins [dirA, dirB, pwmPin] — "
+                    "say e.g. 'motor on d23 d24 pwm d25 forward 60'.")
+
+        direction    = intent.get("direction", "forward")
+        duty_percent = float(intent.get("duty_percent", 0.0))
+        a, b, pwm_pin = int(pins[0]), int(pins[1]), int(pins[2])
+
+        # Immediate hardware actions
+        await mcp_call(ws, "gpio_configure",
+                       {"pin": a, "mode": "OUTPUT", "pull": "NONE"})
+        await mcp_call(ws, "gpio_configure",
+                       {"pin": b, "mode": "OUTPUT", "pull": "NONE"})
+        await mcp_call(ws, "pwm_configure",
+                       {"channel": 0, "pin": pwm_pin,
+                        "freq_hz": 20000, "resolution_bits": 10})
+        fwd = direction.lower() == "forward"
+        await mcp_call(ws, "gpio_write", {"pin": a, "level": 1 if fwd else 0})
+        await mcp_call(ws, "gpio_write", {"pin": b, "level": 0 if fwd else 1})
+        await mcp_call(ws, "pwm_set_duty",
+                       {"channel": 0, "duty_percent": duty_percent})
+
+        # Persist as a task so safe-state-on-disconnect protects the motor
+        await mcp_call(ws, "task_delete", {"task_id": "motor_0"})
+        await asyncio.sleep(0.05)
+        await mcp_call(ws, "task_deploy",
+                       build_motor_task(pins, direction, duty_percent))
+
+        _STATE["last_motor_pins"]      = [a, b, pwm_pin]
+        _STATE["last_motor_direction"] = direction
+        _STATE["last_motor_duty"]      = duty_percent
+        _STATE["last_pins"]            = [a, b, pwm_pin]
+        _STATE["last_tasks"]           = ["motor_0"]
+        return (f"Motor {direction} on pins A={a} B={b} PWM={pwm_pin} at "
+                f"{duty_percent:.1f}% (deployed with safe-state).")
+
+    # ── list_tasks ────────────────────────────────────────────────────────────
+    if action == "list_tasks":
+        r = await mcp_call(ws, "task_list", {})
+        tasks = r.get("tasks", [])
+        if not tasks:
+            return "No tasks running."
+        lines = [f"  • {t['task_id']}: {t['description']} [{t['status']}]"
+                 for t in tasks]
+        return f"{len(tasks)} task(s) running:\n" + "\n".join(lines)
+
+    # ── pause_task ────────────────────────────────────────────────────────────
+    if action == "pause_task":
+        tid = intent.get("target_task")
+        if not tid:
+            return "pause_task: no task_id."
+        r = await mcp_call(ws, "task_pause", {"task_id": tid})
+        return f"Paused {tid}: {'✓' if r.get('success') else '✗'}"
+
+    # ── resume_task ───────────────────────────────────────────────────────────
+    if action == "resume_task":
+        tid = intent.get("target_task")
+        if not tid:
+            return "resume_task: no task_id."
+        r = await mcp_call(ws, "task_resume", {"task_id": tid})
+        return f"Resumed {tid}: {'✓' if r.get('success') else '✗'}"
+
+    # ── delete_task ───────────────────────────────────────────────────────────
+    if action == "delete_task":
+        tid = intent.get("target_task")
+        if tid == "all" or tid is None and _STATE.get("last_tasks"):
+            if tid == "all":
+                r = await mcp_call(ws, "task_list", {})
+                ids = [t["task_id"] for t in r.get("tasks", [])]
+            else:
+                ids = _STATE.get("last_tasks", [])
+            if not ids:
+                return "No tasks to delete."
+            results = []
+            for x in ids:
+                rr = await mcp_call(ws, "task_delete", {"task_id": x})
+                results.append(f"{x} {'✓' if rr.get('success') else '✗'}")
+                await asyncio.sleep(0.05)
+            return "Deleted: " + ", ".join(results)
+        if not tid:
+            return "delete_task: no task_id."
+        r = await mcp_call(ws, "task_delete", {"task_id": tid})
+        return f"Deleted {tid}: {'✓' if r.get('success') else '✗'}"
+
+    # ── status ────────────────────────────────────────────────────────────────
+    if action == "status":
+        m = await mcp_call(ws, "manifest_get", {})
+        return _fmt_manifest(m)
+
+    # ── unknown / fallback ────────────────────────────────────────────────────
+    return ("I did not understand that. Try rephrasing. Examples:\n"
+            "  pin 2 on\n"
+            "  blink pin 4 every 2 seconds\n"
+            "  motor on d23 d24 d25 forward 60 percent\n"
+            "  read sensors\n"
+            "  list tasks\n"
+            "  delete all tasks")
