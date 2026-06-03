@@ -804,8 +804,13 @@ async def main():
             # Layer 2: constrained intent extraction (LLM → JSON only)
             from intent_extractor import extract_intent
             from dispatcher       import dispatch
-            intent = extract_intent(user_input,
-                                    last_pins=_STATE.get("last_pins"))
+            intent = extract_intent(
+                user_input,
+                last_pins      = _STATE.get("last_pins"),
+                last_period_ms = _STATE.get("last_period_ms"),
+                last_on_ms     = _STATE.get("last_on_ms"),
+                last_off_ms    = _STATE.get("last_off_ms"),
+            )
             print(f"[intent] {json.dumps(intent)}")
 
             # Layer 3: deterministic dispatch

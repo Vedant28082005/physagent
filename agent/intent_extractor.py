@@ -36,6 +36,13 @@ gpio_read:       {"action":"gpio_read","pins":[<int>,...]}
 adc_read:        {"action":"adc_read","pins":[<channel_int>]}
 read_sensors:    {"action":"read_sensors"}
 blink:           {"action":"blink","pins":[<int>,...],"period_ms":<int>}
+                 Optional fields for asymmetric blink (on time != off time):
+                 "on_ms":<int>,"off_ms":<int>
+                 - period_ms is the total cycle (on + off)
+                 - on_ms is how long the pin stays HIGH each cycle
+                 - off_ms is how long the pin stays LOW each cycle
+                 - If user gives only on_ms, set off_ms = period_ms - on_ms
+                 - If user gives only off_ms, set on_ms = period_ms - off_ms
 motor_run:       {"action":"motor_run","pins":[<dirA>,<dirB>,<pwmPin>],"direction":"forward"|"reverse","duty_percent":<float>}
 list_tasks:      {"action":"list_tasks"}
 pause_task:      {"action":"pause_task","target_task":"<task_id>"}
@@ -69,6 +76,21 @@ output: {"action":"blink","pins":[2,5],"period_ms":1000}
 
 input: now every 3 seconds
 output: {"action":"blink","pins":[<LAST_PINS>],"period_ms":3000}
+
+input: blink pin 2 every 3 seconds with 500ms on time
+output: {"action":"blink","pins":[2],"period_ms":3000,"on_ms":500,"off_ms":2500}
+
+input: blink pin 4 on for 200ms off for 800ms
+output: {"action":"blink","pins":[4],"period_ms":1000,"on_ms":200,"off_ms":800}
+
+input: blink pin 2 every 2 seconds with 100ms pulse
+output: {"action":"blink","pins":[2],"period_ms":2000,"on_ms":100,"off_ms":1900}
+
+input: reduce the on time to 500ms
+output: {"action":"blink","pins":[<LAST_PINS>],"period_ms":<LAST_PERIOD_MS>,"on_ms":500,"off_ms":<LAST_OFF_MS>}
+
+input: blink pin 2 with 500ms on time
+output: {"action":"blink","pins":[2],"period_ms":1000,"on_ms":500,"off_ms":500}
 
 input: motor driver on d23 d24 pwm d25 run forward at 60 percent
 output: {"action":"motor_run","pins":[23,24,25],"direction":"forward","duty_percent":60.0}
@@ -117,7 +139,10 @@ def _strip_fences(s: str) -> str:
     return s
 
 
-def extract_intent(user_input: str, last_pins: list = None) -> dict:
+def extract_intent(user_input: str, last_pins: list = None,
+                     last_period_ms: int = None,
+                     last_on_ms:     int = None,
+                     last_off_ms:    int = None) -> dict:
     """
     Extract a structured intent JSON from natural-language input.
 
@@ -125,8 +150,13 @@ def extract_intent(user_input: str, last_pins: list = None) -> dict:
     returns {"action": "unknown"} — never raises.
     """
     user_msg = user_input.strip()
-    if last_pins:
-        user_msg = f"{user_msg}\n\n[CONTEXT: last_pins = {last_pins}]"
+    ctx_parts = []
+    if last_pins:                ctx_parts.append(f"last_pins = {last_pins}")
+    if last_period_ms is not None: ctx_parts.append(f"last_period_ms = {last_period_ms}")
+    if last_on_ms     is not None: ctx_parts.append(f"last_on_ms = {last_on_ms}")
+    if last_off_ms    is not None: ctx_parts.append(f"last_off_ms = {last_off_ms}")
+    if ctx_parts:
+        user_msg = f"{user_msg}\n\n[CONTEXT: " + "; ".join(ctx_parts) + "]"
 
     try:
         response = ollama.chat(
@@ -148,9 +178,18 @@ def extract_intent(user_input: str, last_pins: list = None) -> dict:
     raw = response.get("message", {}).get("content", "")
     cleaned = _strip_fences(raw)
 
-    # Replace <LAST_PINS> placeholder the model may have echoed from examples
+    # Replace <LAST_*> placeholders the model may have echoed from examples
     if "<LAST_PINS>" in cleaned and last_pins:
         cleaned = cleaned.replace("<LAST_PINS>", ",".join(str(p) for p in last_pins))
+    if "<LAST_PERIOD_MS>" in cleaned and last_period_ms is not None:
+        cleaned = cleaned.replace("<LAST_PERIOD_MS>", str(last_period_ms))
+    if "<LAST_ON_MS>" in cleaned and last_on_ms is not None:
+        cleaned = cleaned.replace("<LAST_ON_MS>", str(last_on_ms))
+    if "<LAST_OFF_MS>" in cleaned and last_off_ms is not None:
+        cleaned = cleaned.replace("<LAST_OFF_MS>", str(last_off_ms))
+    # If the model left placeholders we couldn't fill, treat as unknown
+    if "<LAST_" in cleaned:
+        return {"action": "unknown"}
 
     try:
         intent = json.loads(cleaned)
