@@ -445,10 +445,17 @@ async def try_direct_command(ws, user_input: str):
     # ── I2C: init + scan + read AHT21 + read ENS160 ─────────────────────────
     # Matches any sensor-reading intent: "read sensors", "give me readings",
     # "read i2c sensors", "temperature", "humidity", "air quality", "tvoc", etc.
-    sensor_intent = bool(re.search(
-        r"\b(sensors?|readings?|i2c|temperature|humidity|air\s*quality|tvoc|co2|eco2|aht21|ens160)\b", s
-    )) and bool(re.search(r"\b(read|give|get|show|fetch|what|check|init)\b", s)) \
-       or s in ("readings", "sensors", "read sensors", "init i2c")
+    # Skip Layer 1 if user gave a count ("10 readings", "5 times", "twice")
+    # so Layer 2 (intent extractor) can emit count=N and loop.
+    HAS_COUNT = bool(re.search(
+        r"\b(\d+\s*(?:times?|readings?|samples?|reads?)|"
+        r"twice|thrice)\b", s))
+    sensor_intent = (not HAS_COUNT) and (
+        bool(re.search(
+            r"\b(sensors?|readings?|i2c|temperature|humidity|air\s*quality|tvoc|co2|eco2|aht21|ens160)\b", s
+        )) and bool(re.search(r"\b(read|give|get|show|fetch|what|check|init)\b", s))
+        or s in ("readings", "sensors", "read sensors", "init i2c")
+    )
     if sensor_intent:
         sda_m = re.search(r"sda[=\s]*(\d+)", s)
         scl_m = re.search(r"scl[=\s]*(\d+)", s)

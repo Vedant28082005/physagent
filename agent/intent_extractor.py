@@ -34,7 +34,9 @@ Schema for each action:
 gpio_set:        {"action":"gpio_set","pins":[<int>,...],"level":0|1}
 gpio_read:       {"action":"gpio_read","pins":[<int>,...]}
 adc_read:        {"action":"adc_read","pins":[<channel_int>]}
-read_sensors:    {"action":"read_sensors"}
+read_sensors:    {"action":"read_sensors","count":<int>}
+                 - count is how many readings to take sequentially (default 1)
+                 - one second pause between readings
 blink:           {"action":"blink","pins":[<int>,...],"period_ms":<int>}
                  Optional fields for asymmetric blink (on time != off time):
                  "on_ms":<int>,"off_ms":<int>
@@ -66,7 +68,19 @@ input: read adc channel 0
 output: {"action":"adc_read","pins":[0]}
 
 input: read sensors
-output: {"action":"read_sensors"}
+output: {"action":"read_sensors","count":1}
+
+input: read sensors 5 times
+output: {"action":"read_sensors","count":5}
+
+input: give me 10 readings
+output: {"action":"read_sensors","count":10}
+
+input: read sensors 3 times please
+output: {"action":"read_sensors","count":3}
+
+input: take 20 sensor samples
+output: {"action":"read_sensors","count":20}
 
 input: blink pin 4 every 2 seconds
 output: {"action":"blink","pins":[4],"period_ms":2000}

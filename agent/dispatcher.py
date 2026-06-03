@@ -28,6 +28,50 @@ def _fmt_manifest(m: dict) -> str:
     )
 
 
+# ── Single AHT21 + ENS160 read cycle ───────────────────────────────────────────
+
+async def _read_sensors_once(ws, devs: list) -> list:
+    """
+    Perform one full read of AHT21 + ENS160 (if present on the bus) and
+    return a list of human-readable lines. Bus must already be initialised.
+    """
+    lines = []
+
+    # AHT21 @ 0x38
+    if "0x38" in devs:
+        await mcp_call(ws, "i2c_write", {"address": 56, "data": [190, 8, 0]})
+        await mcp_call(ws, "i2c_write", {"address": 56, "data": [172, 51, 0]})
+        await asyncio.sleep(0.1)
+        r = await mcp_call(ws, "i2c_read", {"address": 56, "length": 6})
+        b = r.get("bytes", [0] * 6)
+        if len(b) == 6 and not (b[0] & 0x80):
+            h_raw = (b[1] << 12) | (b[2] << 4) | (b[3] >> 4)
+            t_raw = ((b[3] & 0xF) << 16) | (b[4] << 8) | b[5]
+            humidity    = h_raw / 1048576 * 100
+            temperature = t_raw / 1048576 * 200 - 50
+            lines.append(f"AHT21:  {temperature:.1f}°C  {humidity:.1f}%RH")
+        else:
+            lines.append(f"AHT21:  busy/bad data {b}")
+
+    # ENS160 @ 0x53
+    if "0x53" in devs:
+        await mcp_call(ws, "i2c_write", {"address": 83, "data": [16, 2]})
+        await asyncio.sleep(0.05)
+        await mcp_call(ws, "i2c_write", {"address": 83, "data": [33]})
+        aqi  = await mcp_call(ws, "i2c_read", {"address": 83, "length": 1})
+        await mcp_call(ws, "i2c_write", {"address": 83, "data": [34]})
+        tvoc = await mcp_call(ws, "i2c_read", {"address": 83, "length": 2})
+        await mcp_call(ws, "i2c_write", {"address": 83, "data": [36]})
+        eco2 = await mcp_call(ws, "i2c_read", {"address": 83, "length": 2})
+        ab = aqi.get("bytes",  [0])
+        tb = tvoc.get("bytes", [0, 0])
+        eb = eco2.get("bytes", [0, 0])
+        lines.append(f"ENS160: AQI={ab[0]}  TVOC={tb[0]+tb[1]*256}ppb  "
+                     f"eCO2={eb[0]+eb[1]*256}ppm")
+
+    return lines
+
+
 # ── Main dispatch entry ────────────────────────────────────────────────────────
 
 async def dispatch(ws, intent: dict) -> str:
@@ -82,50 +126,38 @@ async def dispatch(ws, intent: dict) -> str:
                             {"channel": ch, "attenuation": "11db"})
         return f"ADC ch{ch} = {r.get('millivolts')}mV (raw {r.get('raw')})"
 
-    # ── read_sensors ──────────────────────────────────────────────────────────
+    # ── read_sensors (optionally repeated N times) ──────────────────────────
     if action == "read_sensors":
         sda = _STATE.get("i2c_sda", 21)
         scl = _STATE.get("i2c_scl", 22)
+        count = max(1, int(intent.get("count", 1)))
+
+        # One-time bus init + identification — these don't change between reads
         await mcp_call(ws, "i2c_init", {"sda_pin": sda, "scl_pin": scl})
         scan = await mcp_call(ws, "i2c_scan", {})
         devs = scan.get("devices", [])
         identified = await identify_i2c_devices(ws, devs)
-        lines = [f"I2C SDA={sda} SCL={scl}  detected: "
-                 + ", ".join(f"{a}={n}" for a, n in identified.items())]
+        header = (f"I2C SDA={sda} SCL={scl}  detected: "
+                  + ", ".join(f"{a}={n}" for a, n in identified.items()))
 
-        # AHT21 @ 0x38
-        if "0x38" in devs:
-            await mcp_call(ws, "i2c_write", {"address": 56, "data": [190, 8, 0]})
-            await mcp_call(ws, "i2c_write", {"address": 56, "data": [172, 51, 0]})
-            await asyncio.sleep(0.1)
-            r = await mcp_call(ws, "i2c_read", {"address": 56, "length": 6})
-            b = r.get("bytes", [0] * 6)
-            if len(b) == 6 and not (b[0] & 0x80):
-                h_raw = (b[1] << 12) | (b[2] << 4) | (b[3] >> 4)
-                t_raw = ((b[3] & 0xF) << 16) | (b[4] << 8) | b[5]
-                humidity    = h_raw / 1048576 * 100
-                temperature = t_raw / 1048576 * 200 - 50
-                lines.append(f"AHT21:  {temperature:.1f}°C  {humidity:.1f}%RH")
-            else:
-                lines.append(f"AHT21:  busy/bad data {b}")
+        # For a single reading, return inline as before; for many, stream
+        # to stdout and return a summary so the REPL stays responsive.
+        if count == 1:
+            lines = [header]
+            lines.extend(await _read_sensors_once(ws, devs))
+            return "\n".join(lines)
 
-        # ENS160 @ 0x53
-        if "0x53" in devs:
-            await mcp_call(ws, "i2c_write", {"address": 83, "data": [16, 2]})
-            await asyncio.sleep(0.05)
-            await mcp_call(ws, "i2c_write", {"address": 83, "data": [33]})
-            aqi  = await mcp_call(ws, "i2c_read", {"address": 83, "length": 1})
-            await mcp_call(ws, "i2c_write", {"address": 83, "data": [34]})
-            tvoc = await mcp_call(ws, "i2c_read", {"address": 83, "length": 2})
-            await mcp_call(ws, "i2c_write", {"address": 83, "data": [36]})
-            eco2 = await mcp_call(ws, "i2c_read", {"address": 83, "length": 2})
-            ab  = aqi.get("bytes",  [0])
-            tb  = tvoc.get("bytes", [0, 0])
-            eb  = eco2.get("bytes", [0, 0])
-            lines.append(f"ENS160: AQI={ab[0]}  TVOC={tb[0]+tb[1]*256}ppb  "
-                         f"eCO2={eb[0]+eb[1]*256}ppm")
-
-        return "\n".join(lines)
+        print(header)
+        all_results = []
+        for i in range(count):
+            print(f"  reading {i+1}/{count}:")
+            results = await _read_sensors_once(ws, devs)
+            for line in results:
+                print(f"    {line}")
+            all_results.append(results)
+            if i < count - 1:
+                await asyncio.sleep(1.0)
+        return f"Completed {count} sensor reading(s)."
 
     # ── blink ─────────────────────────────────────────────────────────────────
     if action == "blink":
