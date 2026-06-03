@@ -18,6 +18,9 @@ You MUST output ONLY a single valid JSON object. No prose. No explanation. No ma
 The JSON must have an "action" field. Valid actions are:
 - gpio_set        : set a GPIO pin high or low
 - gpio_read       : read a GPIO pin's level
+- gpio_watch      : enable edge-triggered interrupt on a pin
+- gpio_events     : drain queued interrupt events for a pin
+- gpio_unwatch    : disable interrupt on a pin
 - adc_read        : read an analog channel
 - read_sensors    : read I2C sensors (AHT21 + ENS160)
 - blink           : make pins blink periodically
@@ -39,6 +42,9 @@ Schema for each action:
 
 gpio_set:        {"action":"gpio_set","pins":[<int>,...],"level":0|1}
 gpio_read:       {"action":"gpio_read","pins":[<int>,...]}
+gpio_watch:      {"action":"gpio_watch","pins":[<int>,...],"edge":"RISING"|"FALLING"|"BOTH"}
+gpio_events:     {"action":"gpio_events","pins":[<int>, optional]}
+gpio_unwatch:    {"action":"gpio_unwatch","pins":[<int>,...]}
 adc_read:        {"action":"adc_read","pins":[<channel_int>]}
 read_sensors:    {"action":"read_sensors","count":<int>}
                  - count is how many readings to take sequentially (default 1)
@@ -87,6 +93,18 @@ output: {"action":"gpio_read","pins":[4]}
 
 input: read adc channel 0
 output: {"action":"adc_read","pins":[0]}
+
+input: watch pin 4 for button presses
+output: {"action":"gpio_watch","pins":[4],"edge":"FALLING"}
+
+input: watch pin 5 for any edge
+output: {"action":"gpio_watch","pins":[5],"edge":"BOTH"}
+
+input: any button presses on pin 4 yet
+output: {"action":"gpio_events","pins":[4]}
+
+input: stop watching pin 4
+output: {"action":"gpio_unwatch","pins":[4]}
 
 input: read sensors
 output: {"action":"read_sensors","count":1}

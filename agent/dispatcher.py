@@ -122,6 +122,53 @@ async def dispatch(ws, intent: dict) -> str:
         _STATE["last_pins"] = [int(p) for p in pins]
         return " | ".join(results)
 
+    # ── gpio_watch / gpio_events / gpio_unwatch ──────────────────────────────
+    if action == "gpio_watch":
+        pins = intent.get("pins", [])
+        edge = (intent.get("edge") or "BOTH").upper()
+        if edge not in ("RISING", "FALLING", "BOTH"):
+            edge = "BOTH"
+        if not pins:
+            return "gpio_watch: no pins specified."
+        results = []
+        for p in pins:
+            p = int(p)
+            # Pin must be configured as INPUT with sensible pull for buttons
+            await mcp_call(ws, "gpio_configure",
+                           {"pin": p, "mode": "INPUT", "pull": "UP"})
+            r = await mcp_call(ws, "gpio_watch", {"pin": p, "edge": edge})
+            results.append(f"pin {p} {edge} {'✓' if r.get('success') else '✗'}")
+        _STATE["last_pins"]     = [int(p) for p in pins]
+        _STATE["watched_pins"]  = list(set(_STATE.get("watched_pins", []) + [int(p) for p in pins]))
+        return "Watching: " + " | ".join(results)
+
+    if action == "gpio_events":
+        pins = intent.get("pins") or _STATE.get("watched_pins") or []
+        if not pins:
+            return "No pins are being watched. Use 'watch pin N' first."
+        out_lines = []
+        for p in pins:
+            r = await mcp_call(ws, "gpio_events", {"pin": int(p)})
+            events = r.get("events", [])
+            if not events:
+                out_lines.append(f"pin {p}: no events")
+            else:
+                out_lines.append(f"pin {p}: {len(events)} event(s)")
+                for e in events[-10:]:   # show at most last 10
+                    out_lines.append(f"  t={e['timestamp_ms']}ms  level={e['level']}")
+        return "\n".join(out_lines)
+
+    if action == "gpio_unwatch":
+        pins = intent.get("pins", []) or _STATE.get("watched_pins", [])
+        if not pins:
+            return "gpio_unwatch: no pins to stop watching."
+        results = []
+        for p in pins:
+            r = await mcp_call(ws, "gpio_unwatch", {"pin": int(p)})
+            results.append(f"pin {p} {'✓' if r.get('success') else '✗'}")
+        _STATE["watched_pins"] = [x for x in _STATE.get("watched_pins", []) if x not in [int(p) for p in pins]]
+        return "Unwatched: " + " | ".join(results)
+
     # ── adc_read ──────────────────────────────────────────────────────────────
     if action == "adc_read":
         pins = intent.get("pins", [])

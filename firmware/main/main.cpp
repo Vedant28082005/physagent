@@ -12,6 +12,7 @@
 #include "mcp_server.h"
 #include "mcp_tools.h"
 #include "task_runtime.h"
+#include "driver_registry.h"
 
 static const char *TAG = "physagent";
 
@@ -134,6 +135,9 @@ extern "C" void app_main(void)
     // Wait for IP before opening the MCP port.
     xEventGroupWaitBits(s_boot_eg, WIFI_CONNECTED_BIT,
                         pdFALSE, pdTRUE, portMAX_DELAY);
+
+    // Driver registry — register every MCP tool family
+    driver_registry_init();
 
     // Core 0 — MCP server task (priority 4, spawned inside httpd)
     ESP_ERROR_CHECK(mcp_server_start());

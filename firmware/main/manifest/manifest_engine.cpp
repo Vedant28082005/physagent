@@ -4,6 +4,7 @@
 #include "hal_adc.h"
 #include "hal_i2c.h"
 #include "task_runtime.h"
+#include "driver_registry.h"
 #include "cJSON.h"
 #include "esp_chip_info.h"
 #include "esp_idf_version.h"
@@ -167,33 +168,29 @@ cJSON *manifest_engine_build(void)
     cJSON_AddNumberToObject(caps, "adc_channels",  HAL_ADC_CHANNEL_MAX);
     cJSON_AddItemToObject(root, "capabilities", caps);
 
-    // ── tools ────────────────────────────────────────────────────────────────
-    struct ToolDef { const char *name, *desc; };
-    static const ToolDef defs[] = {
-        {"gpio_configure", "Configure GPIO pin mode and pull resistor"},
-        {"gpio_write",     "Set a GPIO pin high (1) or low (0)"},
-        {"gpio_read",      "Read a GPIO pin level"},
-        {"pwm_configure",  "Configure LEDC PWM channel on a pin"},
-        {"pwm_set_duty",   "Set PWM duty cycle 0.0-100.0%"},
-        {"pwm_stop",       "Stop a PWM channel"},
-        {"adc_read",       "Read ADC channel in millivolts"},
-        {"manifest_get",   "Return this full device manifest"},
-        {"i2c_init",       "Initialise I2C master bus on SDA/SCL pins"},
-        {"i2c_scan",       "Scan I2C bus and return found device addresses"},
-        {"i2c_write",      "Write bytes to an I2C device register"},
-        {"i2c_read",       "Read bytes from an I2C device register"},
-        {"task_deploy",    "Deploy an autonomous task definition to the runtime"},
-        {"task_list",      "List all deployed tasks and their status"},
-        {"task_pause",     "Pause a running task"},
-        {"task_resume",    "Resume a paused task"},
-        {"task_delete",    "Delete a task and execute its safe state"},
-    };
+    // ── drivers (Tier 4 — registry self-introspection) ───────────────────────
+    cJSON *drivers = cJSON_CreateArray();
+    for (size_t i = 0; i < driver_registry_driver_count(); i++) {
+        const Driver *d = driver_registry_driver_at(i);
+        cJSON *d_obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(d_obj, "name",       d->name);
+        cJSON_AddStringToObject(d_obj, "version",    d->version);
+        cJSON_AddNumberToObject(d_obj, "tool_count", (double)d->tool_count);
+        cJSON_AddItemToArray(drivers, d_obj);
+    }
+    cJSON_AddItemToObject(root, "drivers", drivers);
+
+    // ── tools (sourced from the driver registry — no hand-written list) ─────
     cJSON *tools = cJSON_CreateArray();
-    for (auto &d : defs) {
-        cJSON *t = cJSON_CreateObject();
-        cJSON_AddStringToObject(t, "name",        d.name);
-        cJSON_AddStringToObject(t, "description", d.desc);
-        cJSON_AddItemToArray(tools, t);
+    for (size_t i = 0; i < driver_registry_tool_count(); i++) {
+        const Driver *owner = nullptr;
+        const Tool *t = driver_registry_tool_at_with_owner(i, &owner);
+        if (!t) continue;
+        cJSON *t_obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(t_obj, "name",        t->name);
+        cJSON_AddStringToObject(t_obj, "description", t->description ? t->description : "");
+        if (owner) cJSON_AddStringToObject(t_obj, "driver", owner->name);
+        cJSON_AddItemToArray(tools, t_obj);
     }
     cJSON_AddItemToObject(root, "tools", tools);
 

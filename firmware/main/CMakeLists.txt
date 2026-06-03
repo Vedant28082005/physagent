@@ -9,12 +9,20 @@ idf_component_register(
         "mcp/mcp_tools.cpp"
         "runtime/task_runtime.cpp"
         "manifest/manifest_engine.cpp"
+        "drivers/driver_registry.cpp"
+        "drivers/gpio_driver.cpp"
+        "drivers/pwm_driver.cpp"
+        "drivers/adc_driver.cpp"
+        "drivers/i2c_driver.cpp"
+        "drivers/task_driver.cpp"
+        "drivers/system_driver.cpp"
     INCLUDE_DIRS
         "."
         "hal"
         "mcp"
         "runtime"
         "manifest"
+        "drivers"
     REQUIRES
         nvs_flash
         esp_wifi
