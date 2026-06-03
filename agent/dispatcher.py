@@ -137,6 +137,11 @@ async def dispatch(ws, intent: dict) -> str:
         period_ms = int(intent.get("period_ms", 1000))
         on_ms     = intent.get("on_ms")
         off_ms    = intent.get("off_ms")
+        # Derive the missing half when only one is given
+        if on_ms is not None and off_ms is None:
+            off_ms = max(1, period_ms - int(on_ms))
+        elif off_ms is not None and on_ms is None:
+            on_ms  = max(1, period_ms - int(off_ms))
 
         # Configure pins
         for p in pins:
@@ -261,11 +266,8 @@ async def dispatch(ws, intent: dict) -> str:
         m = await mcp_call(ws, "manifest_get", {})
         return _fmt_manifest(m)
 
-    # ── unknown / fallback ────────────────────────────────────────────────────
-    return ("I did not understand that. Try rephrasing. Examples:\n"
-            "  pin 2 on\n"
-            "  blink pin 4 every 2 seconds\n"
-            "  motor on d23 d24 d25 forward 60 percent\n"
-            "  read sensors\n"
-            "  list tasks\n"
-            "  delete all tasks")
+    # ── unknown / fallback → conversational chat ─────────────────────────────
+    # Keep raw user_input in intent so we can chat back naturally.
+    from intent_extractor import chat_reply
+    user_text = intent.get("_raw") or "hello"
+    return chat_reply(user_text)

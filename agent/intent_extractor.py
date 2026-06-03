@@ -170,10 +170,11 @@ def extract_intent(user_input: str, last_pins: list = None,
                 "num_gpu":     99,
                 "num_ctx":     4096,
             },
+            keep_alive="30m",   # keep model in VRAM between calls
         )
     except Exception as e:
         print(f"[intent_extractor] ollama call failed: {e}")
-        return {"action": "unknown"}
+        return {"action": "unknown", "_raw": user_input}
 
     raw = response.get("message", {}).get("content", "")
     cleaned = _strip_fences(raw)
@@ -189,12 +190,85 @@ def extract_intent(user_input: str, last_pins: list = None,
         cleaned = cleaned.replace("<LAST_OFF_MS>", str(last_off_ms))
     # If the model left placeholders we couldn't fill, treat as unknown
     if "<LAST_" in cleaned:
-        return {"action": "unknown"}
+        return {"action": "unknown", "_raw": user_input}
 
     try:
         intent = json.loads(cleaned)
         if not isinstance(intent, dict) or "action" not in intent:
-            return {"action": "unknown"}
+            return {"action": "unknown", "_raw": user_input}
         return intent
     except json.JSONDecodeError:
-        return {"action": "unknown"}
+        return {"action": "unknown", "_raw": user_input}
+
+
+# ── Chat fallback for non-action inputs ──────────────────────────────────────
+
+CHAT_SYSTEM_PROMPT = """You are PhysAgent, a friendly assistant embedded in an
+ESP32 hardware control system. The user just said something that wasn't a
+hardware command.
+
+If they greeted you, greet back briefly.
+If they asked about you, explain: "I control an ESP32 over WebSocket. I can
+toggle GPIO pins, drive motors via PWM, read ADC channels, read I2C sensors
+(AHT21, ENS160 etc.), and deploy autonomous tasks that survive power cycle.
+Try 'help' to see commands."
+If they asked an unrelated question, politely redirect to hardware control.
+
+Keep replies under 3 sentences. Do not output JSON. Plain text only."""
+
+
+def chat_reply(user_input: str) -> str:
+    """Friendly conversational fallback for inputs that don't map to actions."""
+    try:
+        response = ollama.chat(
+            model=MODEL,
+            messages=[
+                {"role": "system", "content": CHAT_SYSTEM_PROMPT},
+                {"role": "user",   "content": user_input},
+            ],
+            options={"temperature": 0.3, "num_gpu": 99, "num_ctx": 2048},
+            keep_alive="30m",
+        )
+        return response.get("message", {}).get("content", "").strip() or \
+               "Hi — try 'help' to see what I can do."
+    except Exception:
+        return "Hi — try 'help' to see what I can do."
+
+
+# ── Model preload helper ─────────────────────────────────────────────────────
+
+def preload_model() -> dict:
+    """
+    Touch the model with a tiny inference so the first real call is instant.
+    Returns {ok, gpu_layers, vram_mb} for the banner.
+    """
+    info = {"ok": False, "gpu_layers": None, "vram_mb": None}
+    try:
+        ollama.chat(
+            model=MODEL,
+            messages=[{"role": "user", "content": "ok"}],
+            options={"temperature": 0, "num_gpu": 99, "num_ctx": 1024},
+            keep_alive="30m",
+        )
+        info["ok"] = True
+    except Exception as e:
+        info["error"] = str(e)
+        return info
+    # Probe GPU usage
+    try:
+        ps = ollama.ps()
+        for m in ps.get("models", []):
+            if m.get("name", "").startswith(MODEL.split(":")[0]):
+                # size_vram is bytes loaded on GPU
+                vram = m.get("size_vram", 0)
+                size = m.get("size", 0) or 1
+                info["vram_mb"]    = round(vram / 1024 / 1024)
+                info["gpu_layers"] = (
+                    "ALL" if vram >= 0.9 * size else
+                    "partial" if vram > 0 else
+                    "CPU only"
+                )
+                break
+    except Exception:
+        pass
+    return info

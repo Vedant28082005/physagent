@@ -515,6 +515,20 @@ async def try_direct_command(ws, user_input: str):
         tl = await mcp_call(ws, "task_list", {})
         live = [t["task_id"] for t in tl.get("tasks", [])]
 
+        # Bare "stop" / "delete" / "kill" (no qualifier) → smart default:
+        # delete last_tasks if known, else every running task.
+        bare = re.fullmatch(r"(delete|stop|remove|kill|clear|cancel|end|"
+                             r"stop\s+it|stop\s+blinking|halt)", s)
+        if bare:
+            if not live:
+                return "No tasks to delete."
+            targets = [t for t in _STATE.get("last_tasks", []) if t in live] or live
+            for tid in targets:
+                await mcp_call(ws, "task_delete", {"task_id": tid})
+                await asyncio.sleep(0.05)
+            _STATE["last_tasks"] = targets
+            return f"Deleted {len(targets)} task(s): {', '.join(targets)}"
+
         # "all" / "everything" / "all blinking" → delete every running task
         if re.search(r"\b(all|every|everything)\b", s) or s in ("stop blinking", "stop all"):
             if not live:
@@ -746,11 +760,31 @@ async def main():
         client.models.list()
     except Exception:
         print("Ollama not running — starting it...")
-        import subprocess
-        subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        import time; time.sleep(3)
+        import subprocess, time
+        subprocess.Popen(["ollama", "serve"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Poll for ready instead of fixed sleep
+        for _ in range(20):
+            time.sleep(0.5)
+            try:
+                client.models.list(); break
+            except Exception:
+                continue
 
     print(f"\nPhysAgent — {OLLAMA_MODEL} (local GPU) + ESP32")
+
+    # Preload model on GPU so the first prompt isn't a cold start
+    print("Warming up model on GPU...")
+    from intent_extractor import preload_model
+    info = preload_model()
+    if info.get("ok"):
+        layers = info.get("gpu_layers") or "?"
+        vram   = info.get("vram_mb")
+        gpu_msg = f"layers={layers}" + (f", VRAM={vram}MB" if vram else "")
+        print(f"  ✓ {OLLAMA_MODEL} loaded ({gpu_msg})")
+    else:
+        print(f"  ⚠ preload failed: {info.get('error','unknown')}")
+
     print(f"Connecting to {ESP32_URI} ...")
 
     # ping_interval=None disables client keepalive so a slow ESP32 operation
@@ -832,7 +866,8 @@ async def main():
                 last_on_ms     = _STATE.get("last_on_ms"),
                 last_off_ms    = _STATE.get("last_off_ms"),
             )
-            print(f"[intent] {json.dumps(intent)}")
+            intent.setdefault("_raw", user_input)
+            print(f"[intent] {json.dumps({k:v for k,v in intent.items() if k != '_raw'})}")
 
             # Layer 3: deterministic dispatch
             reply = await dispatch(ws, intent)
