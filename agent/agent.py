@@ -529,14 +529,18 @@ async def try_direct_command(ws, user_input: str):
         if re.search(r"\b(it|that|this|them|those)\b", s) and _STATE.get("last_tasks"):
             ids = [t for t in _STATE["last_tasks"]]
         else:
-            # explicit task ids, or pin numbers
-            ids = re.findall(r"blink_pin_\d+", s)
+            # explicit task ids (both naming conventions), or pin numbers
+            ids = re.findall(r"(?:blink_)?pin_\d+", s)
             if not ids:
                 pins_ref = re.findall(r"pin\s*(\d+)", s)
-                ids = [f"blink_pin_{p}" for p in pins_ref]
+                # Expand each pin reference into BOTH possible task_ids so
+                # we sweep up legacy "blink_pin_N" tasks AND new "pin_N" tasks.
+                ids = []
+                for p in pins_ref:
+                    ids.extend([f"pin_{p}", f"blink_pin_{p}"])
             if not ids and "blink" in s:
-                # "stop blinking" with no pin → delete all blink tasks
-                ids = [t for t in live if t.startswith("blink_pin_")]
+                # "stop blinking" with no pin → delete all blink/pin tasks
+                ids = [t for t in live if t.startswith(("pin_", "blink_pin_"))]
         # keep only ids that actually exist
         ids = [i for i in ids if i in live] or ids
         if ids:
@@ -557,8 +561,13 @@ async def try_direct_command(ws, user_input: str):
         if re.search(r"\b(all|every|everything)\b", s):
             ids = live
         else:
-            ids = re.findall(r"blink_pin_\d+", s) or \
-                  [f"blink_pin_{p}" for p in re.findall(r"pin\s*(\d+)", s)]
+            # accept both naming conventions, prefer new "pin_N"
+            ids = re.findall(r"(?:blink_)?pin_\d+", s)
+            if not ids:
+                pin_refs = re.findall(r"pin\s*(\d+)", s)
+                ids = []
+                for p in pin_refs:
+                    ids.extend([f"pin_{p}", f"blink_pin_{p}"])
         ids = [i for i in ids if i in live] or ids
         if ids:
             res = []
@@ -590,8 +599,10 @@ async def try_direct_command(ws, user_input: str):
         interval_ms = int(period * 1000 / 2)
         deployed = []
         for pin in pins:
-            task_id = f"blink_pin_{pin}"
-            await mcp_call(ws, "task_delete", {"task_id": task_id})  # redeploy
+            task_id = f"pin_{pin}"
+            # Redeploy: clear BOTH naming conventions on this pin
+            await mcp_call(ws, "task_delete", {"task_id": task_id})
+            await mcp_call(ws, "task_delete", {"task_id": f"blink_pin_{pin}"})
             await asyncio.sleep(0.08)
             td = {"task_id": task_id, "version": 1,
                   "description": f"Blink pin {pin} every {period}s", "sources": [],
@@ -625,7 +636,7 @@ async def try_direct_command(ws, user_input: str):
     if re.search(r"\b(again|recreate|redeploy|re-?run|restart)\b", s) and _STATE.get("last_tasks"):
         recreated = []
         for tid in _STATE["last_tasks"]:
-            mm = re.match(r"blink_pin_(\d+)", tid)
+            mm = re.match(r"(?:blink_)?pin_(\d+)", tid)
             if mm:
                 pin = int(mm.group(1))
                 period = _STATE.get(f"period_{pin}", 1.0)

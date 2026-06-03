@@ -143,13 +143,14 @@ async def dispatch(ws, intent: dict) -> str:
             await mcp_call(ws, "gpio_configure",
                            {"pin": int(p), "mode": "OUTPUT", "pull": "NONE"})
 
-        # Redeploy: delete any existing task on each pin first
+        # Redeploy: delete BOTH naming conventions on this pin
         deploys = build_blink_task(pins, period_ms,
                                      on_ms=on_ms, off_ms=off_ms)
         results = []
         for i, p in enumerate(pins):
             tid = f"pin_{int(p)}"
             await mcp_call(ws, "task_delete", {"task_id": tid})
+            await mcp_call(ws, "task_delete", {"task_id": f"blink_pin_{int(p)}"})
             await asyncio.sleep(0.08)
             r = await mcp_call(ws, "task_deploy", deploys[i])
             results.append(f"{tid} {'✓' if r.get('success') else '✗'}")
