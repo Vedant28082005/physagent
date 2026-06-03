@@ -1,25 +1,40 @@
 """
 PhysAgent — natural language → ESP32 hardware control.
-Uses Groq API (Llama 3.3 70B) for reasoning + tool calling.
+Runs Llama 3 8B locally via Ollama (CUDA on supported GPUs).
 
-Usage:
-    $env:GROQ_API_KEY = "gsk_..."
-    py -3 agent.py
+Cross-platform:
+    Windows : python agent.py     (or  py -3 agent.py)
+    macOS   : python3 agent.py
+    Linux   : python3 agent.py
+
+Optional environment overrides:
+    PHYSAGENT_ESP32_URI    default ws://10.117.137.33:8765/ws
+    PHYSAGENT_OLLAMA_BASE  default http://localhost:11434/v1
+    PHYSAGENT_OLLAMA_MODEL default llama3-groq-tool-use:8b
+    PHYSAGENT_WORKSPACE    default ~/PhysAgent/workspace
 """
 import asyncio
 import json
 import os
 import re
 import sys
+from pathlib import Path
 
 import websockets
 from openai import OpenAI
 
-# ── Config ────────────────────────────────────────────────────────────────────
+# ── Config (env-overridable for cross-machine use) ────────────────────────────
 
-ESP32_URI    = "ws://10.117.137.33:8765/ws"
-OLLAMA_MODEL = "llama3-groq-tool-use:8b"
-OLLAMA_BASE  = "http://localhost:11434/v1"
+ESP32_URI    = os.environ.get("PHYSAGENT_ESP32_URI",
+                              "ws://10.117.137.33:8765/ws")
+OLLAMA_MODEL = os.environ.get("PHYSAGENT_OLLAMA_MODEL",
+                              "llama3-groq-tool-use:8b")
+OLLAMA_BASE  = os.environ.get("PHYSAGENT_OLLAMA_BASE",
+                              "http://localhost:11434/v1")
+
+# Workspace is resolved via pathlib.Path.home() so it works on Win/Mac/Linux
+WORKSPACE_DIR = Path(os.environ.get("PHYSAGENT_WORKSPACE",
+                                     str(Path.home() / "PhysAgent" / "workspace")))
 
 # Session state for context-aware commands ("now every 3 sec")
 _STATE = {}

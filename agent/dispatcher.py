@@ -11,6 +11,12 @@ import json
 # Re-use the existing helpers from agent.py
 from agent          import mcp_call, identify_i2c_devices, _STATE
 from task_builders  import build_blink_task, build_motor_task
+from host_tools     import (
+    host_save_csv, host_save_json, host_save_text,
+    host_read_file, host_list_files, host_open, host_workspace_info,
+    WorkspaceError,
+)
+from datetime       import datetime
 
 
 # ── small response helpers ─────────────────────────────────────────────────────
@@ -297,6 +303,119 @@ async def dispatch(ws, intent: dict) -> str:
     if action == "status":
         m = await mcp_call(ws, "manifest_get", {})
         return _fmt_manifest(m)
+
+    # ── host_info ─────────────────────────────────────────────────────────────
+    if action == "host_info":
+        info = host_workspace_info()
+        return (f"Workspace: {info['workspace']}\n"
+                f"Platform:  {info['platform']}\n"
+                f"Home:      {info['home']}")
+
+    # ── host_save (csv / json / text) ─────────────────────────────────────────
+    if action == "host_save":
+        fname  = intent.get("filename")
+        fmt    = (intent.get("format") or "text").lower()
+        data   = intent.get("content")
+        append = bool(intent.get("append", False))
+        if not fname:
+            return "host_save: filename required."
+        try:
+            if fmt == "csv":
+                if not isinstance(data, dict):
+                    return "host_save csv: content must be {headers,rows}."
+                r = host_save_csv(fname,
+                                  data.get("headers", []),
+                                  data.get("rows",    []))
+            elif fmt == "json":
+                r = host_save_json(fname, data if data is not None else {})
+            else:
+                r = host_save_text(fname, str(data or ""), append=append)
+            return f"Saved → {r['path']} ({r.get('bytes','?')} bytes)"
+        except WorkspaceError as e:
+            return f"host_save blocked: {e}"
+
+    # ── host_read ─────────────────────────────────────────────────────────────
+    if action == "host_read":
+        fname = intent.get("filename")
+        if not fname:
+            return "host_read: filename required."
+        try:
+            r = host_read_file(fname)
+        except WorkspaceError as e:
+            return f"host_read blocked: {e}"
+        if not r.get("success"):
+            return r.get("error", "read failed")
+        return f"--- {r['path']} ({r['bytes']} bytes) ---\n{r['content']}"
+
+    # ── host_list ─────────────────────────────────────────────────────────────
+    if action == "host_list":
+        pattern = intent.get("pattern") or "**/*"
+        try:
+            r = host_list_files(pattern)
+        except WorkspaceError as e:
+            return f"host_list blocked: {e}"
+        if r["count"] == 0:
+            return f"No files matching {pattern} in {r['workspace']}"
+        lines = [f"{r['count']} file(s) in {r['workspace']}:"]
+        for f in r["files"]:
+            lines.append(f"  {f['path']}  ({f['bytes']} bytes)")
+        return "\n".join(lines)
+
+    # ── host_open ─────────────────────────────────────────────────────────────
+    if action == "host_open":
+        target = intent.get("target")
+        if not target:
+            return "host_open: target required."
+        try:
+            r = host_open(target)
+        except WorkspaceError as e:
+            return f"host_open blocked: {e}"
+        if not r.get("success"):
+            return r.get("error", "open failed")
+        return f"Opened {r['kind']}: {r['opened']}"
+
+    # ── log_sensors (read N times AND append to CSV) ─────────────────────────
+    if action == "log_sensors":
+        fname = intent.get("filename") or "sensors.csv"
+        count = max(1, int(intent.get("count", 1)))
+        sda   = _STATE.get("i2c_sda", 21)
+        scl   = _STATE.get("i2c_scl", 22)
+
+        await mcp_call(ws, "i2c_init", {"sda_pin": sda, "scl_pin": scl})
+        scan = await mcp_call(ws, "i2c_scan", {})
+        devs = scan.get("devices", [])
+
+        headers = ["timestamp", "temp_c", "humidity_pct",
+                    "aqi", "tvoc_ppb", "eco2_ppm"]
+        rows = []
+        print(f"Logging {count} reading(s) to workspace/{fname} ...")
+        for i in range(count):
+            lines = await _read_sensors_once(ws, devs)
+            ts = datetime.now().isoformat(timespec="seconds")
+            row = [ts, "", "", "", "", ""]
+            for line in lines:
+                if line.startswith("AHT21:"):
+                    # AHT21:  33.4°C  62.1%RH
+                    parts = line.replace("°C", "").replace("%RH", "").split()
+                    try:
+                        row[1] = parts[1]; row[2] = parts[2]
+                    except Exception:
+                        pass
+                elif line.startswith("ENS160:"):
+                    # ENS160: AQI=2  TVOC=148ppb  eCO2=612ppm
+                    for tok in line.split():
+                        if   tok.startswith("AQI="):  row[3] = tok.split("=")[1]
+                        elif tok.startswith("TVOC="): row[4] = tok.split("=")[1].rstrip("ppb")
+                        elif tok.startswith("eCO2="): row[5] = tok.split("=")[1].rstrip("ppm")
+            rows.append(row)
+            print(f"  {i+1}/{count}: " + " | ".join(lines))
+            if i < count - 1:
+                await asyncio.sleep(1.0)
+        try:
+            r = host_save_csv(fname, headers, rows)
+        except WorkspaceError as e:
+            return f"log_sensors blocked: {e}"
+        return (f"Logged {count} reading(s) → {r['path']}")
 
     # ── unknown / fallback → conversational chat ─────────────────────────────
     # Keep raw user_input in intent so we can chat back naturally.

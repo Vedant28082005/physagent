@@ -27,6 +27,12 @@ The JSON must have an "action" field. Valid actions are:
 - resume_task     : resume a paused task
 - delete_task     : delete one or more tasks
 - status          : show device manifest
+- host_save       : write a file in the user's workspace (csv/json/text)
+- host_read       : read a file from the workspace
+- host_list       : list files in the workspace
+- host_open       : open a URL or workspace file with the default app
+- host_info       : show the workspace path
+- log_sensors     : repeatedly read sensors AND append them to a CSV log
 - unknown         : input cannot be mapped to any action
 
 Schema for each action:
@@ -51,6 +57,21 @@ pause_task:      {"action":"pause_task","target_task":"<task_id>"}
 resume_task:     {"action":"resume_task","target_task":"<task_id>"}
 delete_task:     {"action":"delete_task","target_task":"<task_id>" | "all"}
 status:          {"action":"status"}
+
+host_save:       {"action":"host_save","filename":"<str>","format":"csv"|"json"|"text",
+                  "content":<any>,"append":<bool, optional>}
+                 - For csv, content is {"headers":[..],"rows":[[..],..]}
+                 - For json, content is any JSON-serialisable object
+                 - For text, content is a string
+host_read:       {"action":"host_read","filename":"<str>"}
+host_list:       {"action":"host_list","pattern":"<glob, optional>"}
+host_open:       {"action":"host_open","target":"<url-or-filename>"}
+host_info:       {"action":"host_info"}
+
+log_sensors:     {"action":"log_sensors","filename":"<str>","count":<int>}
+                 - Reads sensors `count` times (1s between) and appends each
+                   reading as a row in the CSV
+
 unknown:         {"action":"unknown"}
 
 Examples:
@@ -129,6 +150,36 @@ output: {"action":"resume_task","target_task":"pin_2"}
 
 input: status
 output: {"action":"status"}
+
+input: log 10 sensor readings to readings.csv
+output: {"action":"log_sensors","filename":"readings.csv","count":10}
+
+input: save sensor data to today.csv every second for 60 seconds
+output: {"action":"log_sensors","filename":"today.csv","count":60}
+
+input: save the motor config to motor.json
+output: {"action":"host_save","filename":"motor.json","format":"json","content":{}}
+
+input: save this note: "calibration done at 3pm" to notes.md
+output: {"action":"host_save","filename":"notes.md","format":"text","content":"calibration done at 3pm","append":true}
+
+input: read notes.md
+output: {"action":"host_read","filename":"notes.md"}
+
+input: list files
+output: {"action":"host_list"}
+
+input: list csv files
+output: {"action":"host_list","pattern":"*.csv"}
+
+input: open the dashboard
+output: {"action":"host_open","target":"dashboard.html"}
+
+input: open google
+output: {"action":"host_open","target":"https://google.com"}
+
+input: where do you save files
+output: {"action":"host_info"}
 
 input: tell me a joke
 output: {"action":"unknown"}
