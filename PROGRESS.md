@@ -213,6 +213,24 @@ controls dynamically from the live manifest.
   what pins are configured — matches PLAN.md's "non-technical user" goal
   (the dashboard code has zero knowledge of motor drivers)
 
+### I2C sensor driver registry (added in follow-up)
+First pass hardcoded AHT21 + ENS160 sequences inline. Refactored into a
+`SENSOR_DRIVERS` object keyed by I2C address. Each entry has an optional
+`init(rpc)` that runs once per session and a `read(rpc)` that returns
+`[{label, value, unit}]`. The polling loop is now fully generic:
+iterate detected addresses → look up driver → run plan → render stats.
+
+Bundled drivers:
+  - 0x38  AHT21    (temperature, humidity)
+  - 0x53  ENS160   (AQI, TVOC, eCO2)
+  - 0x76  BME280   (raw pres/temp/hum — coefficients not implemented)
+  - 0x68  MPU6050  (3-axis accel, gyro, temperature)
+  - 0x23  BH1750   (lux)
+
+Adding a new sensor = adding one object literal. Unknown addresses are still
+listed in the header but no readings shown; the empty state suggests adding
+a driver.
+
 ### Verified
 - Open in browser → Connect → live manifest fetched
 - GPIO toggle clicks call `gpio_write`, ESP32 LED reacts

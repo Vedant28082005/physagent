@@ -556,70 +556,206 @@ async function driveMotor() {
   }
 }
 
-// ── Sensors (AHT21 + ENS160) ────────────────────────────────────────────────
+// ── I2C sensor driver registry ──────────────────────────────────────────────
+//
+// Each entry is keyed by 7-bit address in hex string form ("0x38" etc.).
+// To add a new sensor, add one object below — the polling loop is generic.
+//
+// Driver shape:
+//   {
+//     name:    "AHT21",            // human-readable
+//     init:    async (rpc) => {…}  // optional one-time init bytes
+//     read:    async (rpc) => {…}  // returns [{label, value, unit}]
+//   }
+//
+// `rpc(method, args)` is `tool(method, args)` curried for the device address,
+// i.e. callers can just say rpc("write", {data:[…]}) or rpc("read", {length}).
+
+const SENSOR_DRIVERS = {
+
+  "0x38": {
+    name: "AHT21",
+    init: async (rpc) => {
+      // Soft init sequence — safe to re-run.
+      await rpc("write", {data: [0xBE, 0x08, 0x00]});
+    },
+    read: async (rpc) => {
+      await rpc("write", {data: [0xAC, 0x33, 0x00]});   // trigger measurement
+      await sleep(90);                                   // 80ms typical
+      const r = await rpc("read",  {length: 6});
+      const b = r.bytes || [0,0,0,0,0,0];
+      if (b.length !== 6 || (b[0] & 0x80)) return [];    // busy / bad
+      const h_raw = (b[1] << 12) | (b[2] << 4) | (b[3] >> 4);
+      const t_raw = ((b[3] & 0xF) << 16) | (b[4] << 8) | b[5];
+      return [
+        {label: "Temp",     value: (t_raw / 1048576 * 200 - 50).toFixed(1), unit: "°C"},
+        {label: "Humidity", value: (h_raw / 1048576 * 100).toFixed(1),      unit: "%"},
+      ];
+    },
+  },
+
+  "0x53": {
+    name: "ENS160",
+    init: async (rpc) => {
+      // OPMODE = standard
+      await rpc("write", {data: [0x10, 0x02]});
+    },
+    read: async (rpc) => {
+      const out = [];
+      await rpc("write", {data: [0x21]});                // AQI register
+      const aqi  = await rpc("read", {length: 1});
+      await rpc("write", {data: [0x22]});                // TVOC ppb (LE16)
+      const tvoc = await rpc("read", {length: 2});
+      await rpc("write", {data: [0x24]});                // eCO2 ppm (LE16)
+      const eco2 = await rpc("read", {length: 2});
+      const ab = aqi.bytes  || [0];
+      const tb = tvoc.bytes || [0,0];
+      const eb = eco2.bytes || [0,0];
+      out.push({label: "AQI",  value: ab[0],                   unit: ""});
+      out.push({label: "TVOC", value: tb[0] + tb[1]*256,       unit: "ppb"});
+      out.push({label: "eCO2", value: eb[0] + eb[1]*256,       unit: "ppm"});
+      return out;
+    },
+  },
+
+  // ── Examples for common parts (untested on this board; here as templates) ──
+  // Uncomment / extend as you add sensors. Chip-ID verification happens on the
+  // agent side (identify_i2c_devices) — here we trust the manifest.
+
+  "0x76": {
+    name: "BME280",
+    init: async (rpc) => {
+      await rpc("write", {data: [0xF4, 0x27]});          // ctrl_meas: temp+pres x1, normal
+      await rpc("write", {data: [0xF2, 0x01]});          // ctrl_hum:  x1
+    },
+    read: async (rpc) => {
+      await rpc("write", {data: [0xF7]});                // burst-read base
+      const r = await rpc("read", {length: 8});
+      const b = r.bytes || [];
+      if (b.length < 8) return [];
+      const pres = ((b[0] << 12) | (b[1] << 4) | (b[2] >> 4));
+      const temp = ((b[3] << 12) | (b[4] << 4) | (b[5] >> 4));
+      const hum  = ( b[6] << 8) |  b[7];
+      // NOTE: BME280 needs calibration coefficients for accurate values.
+      // This raw view is enough to confirm the sensor responds.
+      return [
+        {label: "Pres (raw)", value: pres, unit: ""},
+        {label: "Temp (raw)", value: temp, unit: ""},
+        {label: "Hum (raw)",  value: hum,  unit: ""},
+      ];
+    },
+  },
+
+  "0x68": {
+    name: "MPU6050",
+    init: async (rpc) => {
+      await rpc("write", {data: [0x6B, 0x00]});          // PWR_MGMT_1: wake
+    },
+    read: async (rpc) => {
+      await rpc("write", {data: [0x3B]});                // ACCEL_XOUT_H burst
+      const r = await rpc("read", {length: 14});
+      const b = r.bytes || [];
+      if (b.length < 14) return [];
+      const i16 = (h, l) => { const v = (h<<8)|l; return v > 32767 ? v - 65536 : v; };
+      const ax = i16(b[0],  b[1]) / 16384, ay = i16(b[2], b[3]) / 16384, az = i16(b[4], b[5]) / 16384;
+      const tC = i16(b[6],  b[7]) / 340 + 36.53;
+      const gx = i16(b[8],  b[9])  / 131, gy = i16(b[10], b[11]) / 131, gz = i16(b[12], b[13]) / 131;
+      return [
+        {label: "Accel X", value: ax.toFixed(2), unit: "g"},
+        {label: "Accel Y", value: ay.toFixed(2), unit: "g"},
+        {label: "Accel Z", value: az.toFixed(2), unit: "g"},
+        {label: "Temp",    value: tC.toFixed(1), unit: "°C"},
+        {label: "Gyro X",  value: gx.toFixed(1), unit: "°/s"},
+        {label: "Gyro Y",  value: gy.toFixed(1), unit: "°/s"},
+        {label: "Gyro Z",  value: gz.toFixed(1), unit: "°/s"},
+      ];
+    },
+  },
+
+  "0x23": {
+    name: "BH1750",
+    init: async (rpc) => {
+      await rpc("write", {data: [0x10]});                // continuous high-res
+    },
+    read: async (rpc) => {
+      const r = await rpc("read", {length: 2});
+      const b = r.bytes || [0,0];
+      const lux = ((b[0] << 8) | b[1]) / 1.2;
+      return [{label: "Light", value: lux.toFixed(1), unit: "lx"}];
+    },
+  },
+};
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Init runs once per address per session
+const _initedAddrs = new Set();
 
 function renderSensorsHeader(busList) {
   const found = (busList[0] || {}).devices || [];
   $("sensor-count").textContent = found.length;
   if (!found.length) {
-    $("sensors-body").innerHTML = `<div class="empty">none detected — call read sensors via the agent or run i2c_init</div>`;
+    $("sensors-body").innerHTML =
+      `<div class="empty">none detected — initialise I2C via the agent or call i2c_init</div>`;
+    return;
   }
+  const knownNames = found.map(a => (SENSOR_DRIVERS[a]||{}).name).filter(Boolean);
+  if (!knownNames.length) {
+    $("sensors-body").innerHTML =
+      `<div class="empty">detected ${found.join(", ")} but no driver registered — add one to SENSOR_DRIVERS</div>`;
+  }
+}
+
+// Make an address-bound rpc helper so drivers don't need to repeat the address
+function makeAddrRpc(addr) {
+  const addrDec = parseInt(addr, 16);
+  return async (op, args) => {
+    if (op === "write") return tool("i2c_write", {address: addrDec, data: args.data});
+    if (op === "read")  return tool("i2c_read",  {address: addrDec, length: args.length});
+    throw new Error("driver rpc must be 'write' or 'read'");
+  };
 }
 
 async function pollSensors() {
   if (!lastManifest) return;
   const bus = (lastManifest.i2c || [])[0];
-  if (!bus) return;
-  const has21  = (bus.devices||[]).includes("0x38");
-  const has160 = (bus.devices||[]).includes("0x53");
-  if (!has21 && !has160) return;
+  if (!bus || !(bus.devices || []).length) return;
 
-  const stats = [];
-
-  if (has21) {
+  const allStats = [];
+  for (const addr of bus.devices) {
+    const drv = SENSOR_DRIVERS[addr];
+    if (!drv) continue;                                  // unknown sensor — skip
+    const rpc = makeAddrRpc(addr);
     try {
-      await tool("i2c_write", {address: 56, data: [190,8,0]});
-      await tool("i2c_write", {address: 56, data: [172,51,0]});
-      await new Promise(r => setTimeout(r, 90));
-      const r = await tool("i2c_read",  {address: 56, length: 6});
-      const b = r.bytes || [0,0,0,0,0,0];
-      if (b.length === 6 && !(b[0] & 0x80)) {
-        const h_raw = (b[1] << 12) | (b[2] << 4) | (b[3] >> 4);
-        const t_raw = ((b[3] & 0xF) << 16) | (b[4] << 8) | b[5];
-        const humidity = h_raw / 1048576 * 100;
-        const tempC    = t_raw / 1048576 * 200 - 50;
-        stats.push(["Temp", tempC.toFixed(1), "°C"]);
-        stats.push(["Humidity", humidity.toFixed(1), "%"]);
+      if (drv.init && !_initedAddrs.has(addr)) {
+        await drv.init(rpc);
+        _initedAddrs.add(addr);
       }
-    } catch {}
+      const stats = await drv.read(rpc);
+      if (stats.length) allStats.push({name: drv.name, addr, stats});
+    } catch (e) {
+      log(`${drv.name} (${addr}): ${e.message}`, "err");
+    }
   }
 
-  if (has160) {
-    try {
-      await tool("i2c_write", {address: 83, data: [16, 2]});
-      await tool("i2c_write", {address: 83, data: [33]});
-      const aqi  = await tool("i2c_read", {address: 83, length: 1});
-      await tool("i2c_write", {address: 83, data: [34]});
-      const tvoc = await tool("i2c_read", {address: 83, length: 2});
-      await tool("i2c_write", {address: 83, data: [36]});
-      const eco2 = await tool("i2c_read", {address: 83, length: 2});
-      const ab = aqi.bytes  || [0];
-      const tb = tvoc.bytes || [0,0];
-      const eb = eco2.bytes || [0,0];
-      stats.push(["AQI", ab[0], ""]);
-      stats.push(["TVOC", tb[0] + tb[1]*256, "ppb"]);
-      stats.push(["eCO2", eb[0] + eb[1]*256, "ppm"]);
-    } catch {}
-  }
+  if (!allStats.length) return;
 
-  if (stats.length) {
-    $("sensors-body").innerHTML =
-      `<div class="sensor-block">` +
-      stats.map(([k,v,u]) =>
-        `<div class="stat"><div class="label">${html(k)}</div>
-         <div class="val">${html(String(v))}<span class="unit">${html(u)}</span></div></div>`
-      ).join("") + `</div>`;
-  }
+  $("sensors-body").innerHTML = allStats.map(s => `
+    <div style="margin-bottom:8px">
+      <div style="color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">
+        ${html(s.name)} <span style="color:var(--line)">·</span>
+        <span style="font-family:ui-monospace,monospace">${html(s.addr)}</span>
+      </div>
+      <div class="sensor-block">
+        ${s.stats.map(({label,value,unit}) => `
+          <div class="stat">
+            <div class="label">${html(label)}</div>
+            <div class="val">${html(String(value))}<span class="unit">${html(unit||"")}</span></div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `).join("");
 }
 
 // ── Quick deploy: blink ─────────────────────────────────────────────────────
