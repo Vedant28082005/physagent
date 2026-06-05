@@ -1,20 +1,39 @@
 # PhysAgent
 
-Natural-language hardware control for ESP32 — runs locally, no API keys, no rate limits.
+> **Arduino, but for AI agents.** A universal MCP server for the ESP32 that any
+> agent — Claude, ChatGPT, local Llama, a custom Python script, or a browser
+> dashboard — can drive over a single WebSocket. Natural language in, real-world
+> outputs.
+
+![license](https://img.shields.io/badge/license-MIT-blue)
+![platform](https://img.shields.io/badge/platform-ESP32-323b41)
+![firmware](https://img.shields.io/badge/firmware-ESP--IDF%20v5.2-orange)
+![agent](https://img.shields.io/badge/agent-Python%203.10%2B-3776ab)
+![llm](https://img.shields.io/badge/local%20LLM-Llama%203%208B-purple)
+![os](https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-success)
 
 ```
 You: blink pin 2 every 3 seconds with 500ms on time
 You: log 60 sensor readings to today.csv
 You: motor on d23 d24 d25 forward at 60 percent
+You: watch pin 0 for button presses
 You: open the dashboard
 ```
+
+Three ways to control your board:
+
+| | What | When to use |
+|---|---|---|
+| 💬 **Agent** (`agent/`) | Terminal REPL, local Llama 3 8B via Ollama | You want to type instructions in English |
+| 🌐 **Dashboard** (`dashboard.html`) | Single HTML file, no install | You want a click-and-drag UI on phone or laptop |
+| 🔌 **Raw MCP** (port 8765) | JSON-RPC 2.0 over WebSocket | You're building your own client / wiring up Claude / ChatGPT |
 
 PhysAgent has two halves:
 
 | Side | Stack |
 |---|---|
-| **Firmware** (on the ESP32) | ESP-IDF v5.2, FreeRTOS, 17 MCP tools over WebSocket JSON-RPC, autonomous task runtime with NVS persistence |
-| **Agent** (on your laptop) | Python 3.10+ , local Llama 3 8B via Ollama (CUDA optional), three-layer HMI: regex fast-path → constrained JSON intent → deterministic dispatcher, sandboxed host file ops |
+| **Firmware** (on the ESP32) | ESP-IDF v5.2, FreeRTOS, **20 MCP tools** across 6 driver families, WebSocket JSON-RPC, autonomous task runtime with NVS persistence, peripheral driver registry |
+| **Agent** (on your laptop) | Python 3.10+, local Llama 3 8B via Ollama (CUDA optional), three-layer HMI: regex fast-path → constrained JSON intent → deterministic dispatcher, sandboxed host file ops |
 
 ---
 
@@ -143,6 +162,28 @@ absolute paths, symlinks, etc.) is blocked with a `workspace escape` error.
 
 Shell execution is intentionally **not** exposed to the agent. If you want it,
 add it yourself in `host_tools.py` — and add a confirmation gate.
+
+---
+
+## Extending: write your own driver
+
+PhysAgent uses a **driver registry** in firmware (mirrored by one in the
+dashboard for I2C sensors). Adding a new peripheral = one new file under
+`firmware/main/drivers/`, no edits to the dispatcher or manifest.
+
+A driver is a struct with a name, a version, an optional init hook, and a
+table of `{name, handler, description}` tools. The handler signature is
+universal: `cJSON *handle(cJSON *args)`. See `firmware/main/drivers/gpio_driver.cpp`
+for a complete example covering ordinary writes, reads, *and* edge-triggered
+interrupt watching.
+
+For I2C sensors specifically, the dashboard has its own JS-side registry
+(`SENSOR_DRIVERS` in `dashboard.html`) keyed by I2C address — add an init/read
+pair and your sensor renders in the live UI automatically.
+
+See [ROADMAP.md](ROADMAP.md) for the full plan: GPIO interrupts (done),
+NeoPixel/WS2812B, IR remote, OneWire/DS18B20, servo, stepper, SPI, UART, plus
+the Tier 2 connectivity stack (mDNS, MQTT, HTTP client, WiFi provisioning).
 
 ---
 
