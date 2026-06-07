@@ -1,0 +1,9 @@
+## PhysAgent firmware managed dependencies
+##
+## ESP-IDF's component manager auto-fetches these on first build. Keeps the
+## peripheral support up to date without us hand-rolling timing-critical code.
+
+dependencies:
+  # Official Espressif LED-strip driver — WS2812 / WS2812B / SK6812 via the
+  # RMT peripheral. Pinned to a known-good range for ESP-IDF v5.2.
+  espressif/led_strip: "^3.0.0"

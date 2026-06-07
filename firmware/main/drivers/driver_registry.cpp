@@ -9,6 +9,7 @@ extern const Driver gpio_driver;
 extern const Driver pwm_driver;
 extern const Driver adc_driver;
 extern const Driver i2c_driver;
+extern const Driver neopixel_driver;
 extern const Driver task_driver;
 extern const Driver system_driver;
 
@@ -18,6 +19,7 @@ static const Driver *const ALL_DRIVERS[] = {
     &pwm_driver,
     &adc_driver,
     &i2c_driver,
+    &neopixel_driver,
     &task_driver,
     &system_driver,
 };

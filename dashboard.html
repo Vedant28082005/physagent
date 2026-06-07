@@ -189,6 +189,36 @@
     <div id="tasks-body"><div class="empty">no tasks running</div></div>
   </section>
 
+  <section class="panel" id="panel-neopixel">
+    <h2>NeoPixel <span class="count" id="np-state">not configured</span></h2>
+    <div class="deploy-form" style="grid-template-columns:1fr 1fr auto">
+      <input id="np-pin"   type="number" placeholder="data pin" value="5"  min="0" max="39">
+      <input id="np-count" type="number" placeholder="num leds" value="30" min="1" max="256">
+      <button id="np-configure">Configure</button>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap" id="np-palette">
+      <button data-rgb="255,0,0"     style="background:#ef4444;color:#fff">Red</button>
+      <button data-rgb="0,255,0"     style="background:#22c55e;color:#062a26">Green</button>
+      <button data-rgb="0,0,255"     style="background:#3b82f6;color:#fff">Blue</button>
+      <button data-rgb="255,255,255" style="background:#ffffff;color:#0f1115">White</button>
+      <button data-rgb="255,200,0"   style="background:#fbbf24;color:#0f1115">Yellow</button>
+      <button data-rgb="255,80,0"    style="background:#fb923c;color:#fff">Orange</button>
+      <button data-rgb="128,0,128"   style="background:#a855f7;color:#fff">Purple</button>
+      <button data-rgb="0,255,255"   style="background:#22d3ee;color:#0f1115">Cyan</button>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span style="color:var(--muted)">Brightness</span>
+        <span id="np-bright-val" style="font-variant-numeric:tabular-nums">100%</span>
+      </div>
+      <input type="range" min="0" max="100" value="100" class="slider" id="np-bright">
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="secondary" id="np-clear" style="flex:1">Clear</button>
+      <button class="secondary" id="np-rainbow" style="flex:1">🌈 Rainbow demo</button>
+    </div>
+  </section>
+
   <section class="panel" id="panel-deploy">
     <h2>Quick Deploy — Blink</h2>
     <div class="deploy-form">
@@ -799,6 +829,86 @@ $("blink-deploy").addEventListener("click", async () => {
 });
 
 // ── kick off if URI is preset and the page is loaded fresh ──────────────────
+
+// ── NeoPixel panel ──────────────────────────────────────────────────────────
+
+let _npCount = 0;
+
+$("np-configure").addEventListener("click", async () => {
+  const pin   = +$("np-pin").value;
+  const count = +$("np-count").value;
+  if (pin <= 0 || count <= 0) { log("invalid pin/count", "err"); return; }
+  try {
+    const r = await tool("neopixel_configure",
+                          {pin, count, model: "ws2812"});
+    if (r.success) {
+      _npCount = count;
+      $("np-state").textContent = `${count} LEDs · pin ${pin}`;
+      log(`neopixel: ${count} LEDs on pin ${pin}`, "ok");
+    } else {
+      log(`neopixel_configure: ${r.error || "failed"}`, "err");
+    }
+  } catch (e) { log("neopixel_configure: " + e.message, "err"); }
+});
+
+$("np-palette").addEventListener("click", async (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  const [r, g, b] = e.target.dataset.rgb.split(",").map(Number);
+  try {
+    const res = await tool("neopixel_fill", {r, g, b});
+    log(`fill RGB(${r},${g},${b})`, res.success ? "ok" : "err");
+  } catch (err) { log("fill: " + err.message, "err"); }
+});
+
+$("np-bright").addEventListener("input", e => {
+  $("np-bright-val").textContent = e.target.value + "%";
+});
+$("np-bright").addEventListener("change", async e => {
+  try {
+    await tool("neopixel_brightness", {percent: +e.target.value});
+    log(`brightness ${e.target.value}%`, "ok");
+  } catch (err) { log("brightness: " + err.message, "err"); }
+});
+
+$("np-clear").addEventListener("click", async () => {
+  try {
+    await tool("neopixel_clear", {});
+    log("strip cleared", "ok");
+  } catch (err) { log("clear: " + err.message, "err"); }
+});
+
+// Rainbow demo runs client-side: cycles hue across the strip for a few
+// seconds. The firmware doesn't need to know — pure tool-call composition.
+$("np-rainbow").addEventListener("click", async () => {
+  if (!_npCount) { log("configure a strip first", "err"); return; }
+  log(`rainbow on ${_npCount} pixels...`);
+  const hsvToRgb = (h, s, v) => {
+    h = h / 60;
+    const c = v * s;
+    const x = c * (1 - Math.abs((h % 2) - 1));
+    let r = 0, g = 0, b = 0;
+    if      (h < 1) [r, g, b] = [c, x, 0];
+    else if (h < 2) [r, g, b] = [x, c, 0];
+    else if (h < 3) [r, g, b] = [0, c, x];
+    else if (h < 4) [r, g, b] = [0, x, c];
+    else if (h < 5) [r, g, b] = [x, 0, c];
+    else            [r, g, b] = [c, 0, x];
+    const m = v - c;
+    return [Math.round((r + m) * 255),
+            Math.round((g + m) * 255),
+            Math.round((b + m) * 255)];
+  };
+  for (let frame = 0; frame < 60; frame++) {
+    for (let i = 0; i < _npCount; i++) {
+      const hue = ((i * 360 / _npCount) + frame * 6) % 360;
+      const [r, g, b] = hsvToRgb(hue, 1, 1);
+      try { await tool("neopixel_set_pixel", {index: i, r, g, b}); }
+      catch { return; }
+    }
+    await new Promise(r => setTimeout(r, 30));
+  }
+  log("rainbow done", "ok");
+});
 
 if (location.search.includes("autoconnect=1")) connect();
 </script>

@@ -449,6 +449,45 @@ async def try_direct_command(ws, user_input: str):
         return f"ADC ch{ch} = {r.get('millivolts')}mV (raw {r.get('raw')})"
 
     # "off" alone — turn LED off
+    # ── NeoPixel fast-path: named colors + "clear strip" ─────────────────────
+    # Only fires if a strip has already been configured (so we don't grab
+    # unrelated "red light" / "blue button" inputs by accident).
+    if _STATE.get("neopixel_count", 0) > 0:
+        COLOR_MAP = {
+            "red":     (255,   0,   0),
+            "green":   (0,   255,   0),
+            "blue":    (0,     0, 255),
+            "white":   (255, 255, 255),
+            "yellow":  (255, 200,   0),
+            "orange":  (255,  80,   0),
+            "purple":  (128,   0, 128),
+            "pink":    (255,  20, 100),
+            "cyan":    (0,   255, 255),
+            "magenta": (255,   0, 255),
+            "warm":    (255, 140,  20),
+            "cold":    (180, 220, 255),
+        }
+        m = re.match(
+            r"^(?:(?:turn|make|set|fill)\s+(?:the\s+)?(?:strip|leds?|neopixels?|all)\s+)?"
+            r"(red|green|blue|white|yellow|orange|purple|pink|cyan|magenta|warm|cold)\s*$",
+            s,
+        )
+        if m:
+            c = COLOR_MAP[m.group(1)]
+            r = await mcp_call(ws, "neopixel_fill",
+                                {"r": c[0], "g": c[1], "b": c[2]})
+            return (f"Strip → {m.group(1)} RGB{c}"
+                    if r.get("success") else f"fill failed: {r.get('error')}")
+        if s in ("clear strip", "clear leds", "leds off", "strip off",
+                  "neopixel off", "lights off"):
+            r = await mcp_call(ws, "neopixel_clear", {})
+            return "Strip cleared." if r.get("success") else "clear failed"
+        m = re.match(r"^(?:dim|brightness)(?:\s+to)?\s+(\d+)\s*%?$", s)
+        if m:
+            pct = max(0, min(100, int(m.group(1))))
+            r = await mcp_call(ws, "neopixel_brightness", {"percent": pct})
+            return f"Brightness → {pct}%" if r.get("success") else "bright failed"
+
     if s == "off":
         await mcp_call(ws, "gpio_write", {"pin":2,"level":0})
         return "Pin 2 LOW"

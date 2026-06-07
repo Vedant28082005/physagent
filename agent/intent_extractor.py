@@ -23,6 +23,11 @@ The JSON must have an "action" field. Valid actions are:
 - gpio_unwatch    : disable interrupt on a pin
 - adc_read        : read an analog channel
 - read_sensors    : read I2C sensors (AHT21 + ENS160)
+- neopixel_configure : initialise a WS2812B/SK6812 strip on a pin
+- neopixel_set    : set a single pixel's colour
+- neopixel_fill   : fill the whole strip with one colour
+- neopixel_clear  : turn the strip off
+- neopixel_bright : set global brightness 0-100%
 - blink           : make pins blink periodically
 - motor_run       : run a DC motor with direction and speed
 - list_tasks      : list running tasks
@@ -46,6 +51,12 @@ gpio_watch:      {"action":"gpio_watch","pins":[<int>,...],"edge":"RISING"|"FALL
 gpio_events:     {"action":"gpio_events","pins":[<int>, optional]}
 gpio_unwatch:    {"action":"gpio_unwatch","pins":[<int>,...]}
 adc_read:        {"action":"adc_read","pins":[<channel_int>]}
+neopixel_configure: {"action":"neopixel_configure","pin":<int>,"count":<int>,"model":"ws2812"|"sk6812"}
+neopixel_set:    {"action":"neopixel_set","index":<int>,"r":<0-255>,"g":<0-255>,"b":<0-255>}
+neopixel_fill:   {"action":"neopixel_fill","r":<0-255>,"g":<0-255>,"b":<0-255>}
+neopixel_clear:  {"action":"neopixel_clear"}
+neopixel_bright: {"action":"neopixel_bright","percent":<0-100>}
+
 read_sensors:    {"action":"read_sensors","count":<int>}
                  - count is how many readings to take sequentially (default 1)
                  - one second pause between readings
@@ -93,6 +104,36 @@ output: {"action":"gpio_read","pins":[4]}
 
 input: read adc channel 0
 output: {"action":"adc_read","pins":[0]}
+
+input: i have a 30 led strip on pin 5
+output: {"action":"neopixel_configure","pin":5,"count":30,"model":"ws2812"}
+
+input: setup neopixel on pin 4 with 16 leds
+output: {"action":"neopixel_configure","pin":4,"count":16,"model":"ws2812"}
+
+input: turn all leds red
+output: {"action":"neopixel_fill","r":255,"g":0,"b":0}
+
+input: fill strip with blue
+output: {"action":"neopixel_fill","r":0,"g":0,"b":255}
+
+input: make led 5 green
+output: {"action":"neopixel_set","index":5,"r":0,"g":255,"b":0}
+
+input: set pixel 0 to purple
+output: {"action":"neopixel_set","index":0,"r":128,"g":0,"b":128}
+
+input: turn off the leds
+output: {"action":"neopixel_clear"}
+
+input: clear the strip
+output: {"action":"neopixel_clear"}
+
+input: dim the leds to 30 percent
+output: {"action":"neopixel_bright","percent":30}
+
+input: full brightness
+output: {"action":"neopixel_bright","percent":100}
 
 input: watch pin 4 for button presses
 output: {"action":"gpio_watch","pins":[4],"edge":"FALLING"}

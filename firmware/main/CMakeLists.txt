@@ -14,6 +14,7 @@ idf_component_register(
         "drivers/pwm_driver.cpp"
         "drivers/adc_driver.cpp"
         "drivers/i2c_driver.cpp"
+        "drivers/neopixel_driver.cpp"
         "drivers/task_driver.cpp"
         "drivers/system_driver.cpp"
     INCLUDE_DIRS

@@ -180,6 +180,52 @@ async def dispatch(ws, intent: dict) -> str:
         return f"ADC ch{ch} = {r.get('millivolts')}mV (raw {r.get('raw')})"
 
     # ── read_sensors (optionally repeated N times) ──────────────────────────
+    # ── NeoPixel (WS2812B / SK6812) ──────────────────────────────────────────
+    if action == "neopixel_configure":
+        pin   = int(intent.get("pin", 0))
+        count = int(intent.get("count", 0))
+        model = intent.get("model", "ws2812")
+        if pin <= 0 or count <= 0:
+            return "neopixel_configure: need pin and count."
+        r = await mcp_call(ws, "neopixel_configure",
+                            {"pin": pin, "count": count, "model": model})
+        if r.get("success"):
+            _STATE["neopixel_pin"]   = pin
+            _STATE["neopixel_count"] = count
+            return (f"NeoPixel: {count} {model.upper()} pixels on pin {pin} "
+                    f"(brightness {r.get('brightness', 100)}%)")
+        return f"neopixel_configure: {r.get('error','failed')}"
+
+    if action == "neopixel_set":
+        i = int(intent.get("index", 0))
+        rgb = (int(intent.get("r", 0)),
+               int(intent.get("g", 0)),
+               int(intent.get("b", 0)))
+        r = await mcp_call(ws, "neopixel_set_pixel",
+                            {"index": i, "r": rgb[0], "g": rgb[1], "b": rgb[2]})
+        if r.get("success"):
+            return f"Pixel {i} = RGB{rgb}"
+        return f"neopixel_set: {r.get('error','failed')}"
+
+    if action == "neopixel_fill":
+        rgb = (int(intent.get("r", 0)),
+               int(intent.get("g", 0)),
+               int(intent.get("b", 0)))
+        r = await mcp_call(ws, "neopixel_fill",
+                            {"r": rgb[0], "g": rgb[1], "b": rgb[2]})
+        if r.get("success"):
+            return f"Strip filled RGB{rgb}"
+        return f"neopixel_fill: {r.get('error','failed')}"
+
+    if action == "neopixel_clear":
+        r = await mcp_call(ws, "neopixel_clear", {})
+        return "Strip cleared." if r.get("success") else f"clear: {r.get('error','failed')}"
+
+    if action == "neopixel_bright":
+        pct = max(0, min(100, int(intent.get("percent", 100))))
+        r = await mcp_call(ws, "neopixel_brightness", {"percent": pct})
+        return f"Brightness → {pct}%" if r.get("success") else f"bright: {r.get('error','failed')}"
+
     if action == "read_sensors":
         sda = _STATE.get("i2c_sda", 21)
         scl = _STATE.get("i2c_scl", 22)
