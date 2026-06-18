@@ -249,15 +249,18 @@ output: {"action":"unknown"}
 Remember: output ONLY the JSON object, nothing else."""
 
 
+_RE_FENCE_START = re.compile(r"^```(?:json)?\s*")
+_RE_FENCE_END   = re.compile(r"\s*```\s*$")
+_RE_JSON_BLOCK  = re.compile(r"\{.*\}", re.DOTALL)
+
+
 def _strip_fences(s: str) -> str:
     """Remove markdown code fences and backticks the model may add."""
     s = s.strip()
-    # Strip ```json ... ``` or ``` ... ```
-    s = re.sub(r"^```(?:json)?\s*", "", s)
-    s = re.sub(r"\s*```\s*$", "", s)
+    s = _RE_FENCE_START.sub("", s)
+    s = _RE_FENCE_END.sub("", s)
     s = s.strip("`").strip()
-    # If there's prose around it, extract the first {...} block
-    m = re.search(r"\{.*\}", s, re.DOTALL)
+    m = _RE_JSON_BLOCK.search(s)
     if m:
         s = m.group(0)
     return s
