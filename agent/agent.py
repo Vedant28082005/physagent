@@ -338,9 +338,13 @@ DO NOT call manifest_get during I2C — it crashes the connection."""
 
 # ── WebSocket MCP call ────────────────────────────────────────────────────────
 
+_rpc_id = 0
+
 async def mcp_call(ws, tool_name: str, tool_input: dict) -> dict:
+    global _rpc_id
+    _rpc_id += 1
     request = {
-        "jsonrpc": "2.0", "id": 1,
+        "jsonrpc": "2.0", "id": _rpc_id,
         "method":  "tools/call",
         "params":  {"name": tool_name, "arguments": tool_input}
     }
@@ -391,6 +395,40 @@ async def identify_i2c_devices(ws, devs: list) -> dict:
         result[addr] = name
     return result
 
+# ── Pre-compiled regex patterns for the fast command router ─────────────────
+
+_RE_PIN_SET      = re.compile(r"^(?:turn\s+)?pin\s*(\d+)\s+(on|off|high|low|1|0)$")
+_RE_READ_PIN     = re.compile(r"^read\s+pin\s*(\d+)$")
+_RE_READ_ADC     = re.compile(r"^read\s+adc\s*(?:channel\s+)?(\d+)$")
+_RE_NEO_COLOR    = re.compile(
+    r"^(?:(?:turn|make|set|fill)\s+(?:the\s+)?(?:strip|leds?|neopixels?|all)\s+)?"
+    r"(red|green|blue|white|yellow|orange|purple|pink|cyan|magenta|warm|cold)\s*$"
+)
+_RE_BRIGHTNESS   = re.compile(r"^(?:dim|brightness)(?:\s+to)?\s+(\d+)\s*%?$")
+_RE_HAS_COUNT    = re.compile(r"\b(\d+\s*(?:times?|readings?|samples?|reads?)|twice|thrice)\b")
+_RE_SENSOR_KW    = re.compile(r"\b(sensors?|readings?|i2c|temperature|humidity|air\s*quality|tvoc|co2|eco2|aht21|ens160)\b")
+_RE_SENSOR_VERB  = re.compile(r"\b(read|give|get|show|fetch|what|check|init)\b")
+_RE_SDA          = re.compile(r"sda[=\s]*(\d+)")
+_RE_SCL          = re.compile(r"scl[=\s]*(\d+)")
+_RE_STOP_VERB    = re.compile(r"^(delete|stop|remove|kill|clear|cancel|end)\b")
+_RE_BARE_STOP    = re.compile(r"^(delete|stop|remove|kill|clear|cancel|end|stop\s+it|stop\s+blinking|halt)$")
+_RE_ALL          = re.compile(r"\b(all|every|everything)\b")
+_RE_PRONOUN      = re.compile(r"\b(it|that|this|them|those)\b")
+_RE_TASK_IDS     = re.compile(r"(?:blink_)?pin_\d+")
+_RE_PINS_REF     = re.compile(r"pin\s*(\d+)")
+_RE_PR           = re.compile(r"^(pause|resume|unpause|continue)\b")
+_RE_ASYMMETRIC   = re.compile(
+    r"\b(on\s*time|off\s*time|on\s*for|off\s*for|"
+    r"\d+\s*ms\s*(?:on|off|pulse|high|low)|pulse|duty|"
+    r"reduce.*(?:on|off)|change.*(?:on|off))\b"
+)
+_RE_BLINK_PERIOD = re.compile(r"every\s+(\d+(?:\.\d+)?)")
+_RE_PERIOD_CHANGE = re.compile(r"(?:every|to|delay of?|make it)\s+(\d+(?:\.\d+)?)\s*s")
+_RE_PERIOD_NUM   = re.compile(r"(\d+(?:\.\d+)?)\s*s")
+_RE_TASK_LIST    = re.compile(r"^(?:list\s+tasks?|tasks?|task\s+list|show\s+tasks?|what.*running)$")
+_RE_AGAIN        = re.compile(r"\b(again|recreate|redeploy|re-?run|restart)\b")
+_RE_BLINK_TASK   = re.compile(r"(?:blink_)?pin_(\d+)")
+
 # ── Fast command router (skip LLM for simple commands) ──────────────────────
 
 async def try_direct_command(ws, user_input: str):
@@ -425,7 +463,7 @@ async def try_direct_command(ws, user_input: str):
         return f"LED off (pin 2 LOW)"
 
     # "pin X on/off/high/low/1/0"
-    m = re.match(r"^(?:turn\s+)?pin\s*(\d+)\s+(on|off|high|low|1|0)$", s)
+    m = _RE_PIN_SET.match(s)
     if m:
         pin = int(m.group(1))
         level = 1 if m.group(2) in ("on","high","1") else 0
@@ -435,14 +473,14 @@ async def try_direct_command(ws, user_input: str):
         return f"Pin {pin} {'HIGH' if level else 'LOW'}"
 
     # "read pin X"
-    m = re.match(r"^read\s+pin\s*(\d+)$", s)
+    m = _RE_READ_PIN.match(s)
     if m:
         pin = int(m.group(1))
         r = await mcp_call(ws, "gpio_read", {"pin":pin})
         return f"Pin {pin} = {r.get('level')}"
 
     # "read adc X"
-    m = re.match(r"^read\s+adc\s*(?:channel\s+)?(\d+)$", s)
+    m = _RE_READ_ADC.match(s)
     if m:
         ch = int(m.group(1))
         r = await mcp_call(ws, "adc_read", {"channel":ch,"attenuation":"11db"})
@@ -467,11 +505,7 @@ async def try_direct_command(ws, user_input: str):
             "warm":    (255, 140,  20),
             "cold":    (180, 220, 255),
         }
-        m = re.match(
-            r"^(?:(?:turn|make|set|fill)\s+(?:the\s+)?(?:strip|leds?|neopixels?|all)\s+)?"
-            r"(red|green|blue|white|yellow|orange|purple|pink|cyan|magenta|warm|cold)\s*$",
-            s,
-        )
+        m = _RE_NEO_COLOR.match(s)
         if m:
             c = COLOR_MAP[m.group(1)]
             r = await mcp_call(ws, "neopixel_fill",
@@ -482,7 +516,7 @@ async def try_direct_command(ws, user_input: str):
                   "neopixel off", "lights off"):
             r = await mcp_call(ws, "neopixel_clear", {})
             return "Strip cleared." if r.get("success") else "clear failed"
-        m = re.match(r"^(?:dim|brightness)(?:\s+to)?\s+(\d+)\s*%?$", s)
+        m = _RE_BRIGHTNESS.match(s)
         if m:
             pct = max(0, min(100, int(m.group(1))))
             r = await mcp_call(ws, "neopixel_brightness", {"percent": pct})
@@ -501,18 +535,14 @@ async def try_direct_command(ws, user_input: str):
     # "read i2c sensors", "temperature", "humidity", "air quality", "tvoc", etc.
     # Skip Layer 1 if user gave a count ("10 readings", "5 times", "twice")
     # so Layer 2 (intent extractor) can emit count=N and loop.
-    HAS_COUNT = bool(re.search(
-        r"\b(\d+\s*(?:times?|readings?|samples?|reads?)|"
-        r"twice|thrice)\b", s))
+    HAS_COUNT = bool(_RE_HAS_COUNT.search(s))
     sensor_intent = (not HAS_COUNT) and (
-        bool(re.search(
-            r"\b(sensors?|readings?|i2c|temperature|humidity|air\s*quality|tvoc|co2|eco2|aht21|ens160)\b", s
-        )) and bool(re.search(r"\b(read|give|get|show|fetch|what|check|init)\b", s))
+        bool(_RE_SENSOR_KW.search(s)) and bool(_RE_SENSOR_VERB.search(s))
         or s in ("readings", "sensors", "read sensors", "init i2c")
     )
     if sensor_intent:
-        sda_m = re.search(r"sda[=\s]*(\d+)", s)
-        scl_m = re.search(r"scl[=\s]*(\d+)", s)
+        sda_m = _RE_SDA.search(s)
+        scl_m = _RE_SCL.search(s)
         sda = int(sda_m.group(1)) if sda_m else _STATE.get("i2c_sda", 21)
         scl = int(scl_m.group(1)) if scl_m else _STATE.get("i2c_scl", 22)
         _STATE["i2c_sda"], _STATE["i2c_scl"] = sda, scl
@@ -550,8 +580,6 @@ async def try_direct_command(ws, user_input: str):
         if "0x53" in devs:
             await mcp_call(ws, "i2c_write", {"address": 83, "data": [16, 2]})  # mode=standard
             await asyncio.sleep(0.05)
-            aqi  = await mcp_call(ws, "i2c_read", {"address": 83, "length": 1})  # after write[33]?
-            # Need register write then read for ENS160
             await mcp_call(ws, "i2c_write", {"address": 83, "data": [33]})
             aqi  = await mcp_call(ws, "i2c_read", {"address": 83, "length": 1})
             await mcp_call(ws, "i2c_write", {"address": 83, "data": [34]})
@@ -570,7 +598,7 @@ async def try_direct_command(ws, user_input: str):
     # ── STOP / DELETE intent (checked BEFORE blink-deploy) ──────────────────
     # Catches: "delete all tasks", "stop blinking", "stop blinking pin 2",
     #          "delete blink pin 2 task", "stop pin 2 and pin 4", "delete it"
-    STOP_VERB = re.match(r"^(delete|stop|remove|kill|clear|cancel|end)\b", s)
+    STOP_VERB = _RE_STOP_VERB.match(s)
     if STOP_VERB:
         # Fetch live task list once
         tl = await mcp_call(ws, "task_list", {})
@@ -578,8 +606,7 @@ async def try_direct_command(ws, user_input: str):
 
         # Bare "stop" / "delete" / "kill" (no qualifier) → smart default:
         # delete last_tasks if known, else every running task.
-        bare = re.fullmatch(r"(delete|stop|remove|kill|clear|cancel|end|"
-                             r"stop\s+it|stop\s+blinking|halt)", s)
+        bare = _RE_BARE_STOP.fullmatch(s)
         if bare:
             if not live:
                 return "No tasks to delete."
@@ -591,7 +618,7 @@ async def try_direct_command(ws, user_input: str):
             return f"Deleted {len(targets)} task(s): {', '.join(targets)}"
 
         # "all" / "everything" / "all blinking" → delete every running task
-        if re.search(r"\b(all|every|everything)\b", s) or s in ("stop blinking", "stop all"):
+        if _RE_ALL.search(s) or s in ("stop blinking", "stop all"):
             if not live:
                 return "No tasks to delete."
             for tid in live:
@@ -601,13 +628,13 @@ async def try_direct_command(ws, user_input: str):
             return f"Deleted all {len(live)} task(s): {', '.join(live)}"
 
         # pronoun → last deployed
-        if re.search(r"\b(it|that|this|them|those)\b", s) and _STATE.get("last_tasks"):
+        if _RE_PRONOUN.search(s) and _STATE.get("last_tasks"):
             ids = [t for t in _STATE["last_tasks"]]
         else:
             # explicit task ids (both naming conventions), or pin numbers
-            ids = re.findall(r"(?:blink_)?pin_\d+", s)
+            ids = _RE_TASK_IDS.findall(s)
             if not ids:
-                pins_ref = re.findall(r"pin\s*(\d+)", s)
+                pins_ref = _RE_PINS_REF.findall(s)
                 # Expand each pin reference into BOTH possible task_ids so
                 # we sweep up legacy "blink_pin_N" tasks AND new "pin_N" tasks.
                 ids = []
@@ -628,18 +655,18 @@ async def try_direct_command(ws, user_input: str):
         return f"Nothing matched to delete. Running tasks: {live or 'none'}"
 
     # ── Pause / Resume: "pause pin 2", "resume blink_pin_2", "pause all" ────
-    PR = re.match(r"^(pause|resume|unpause|continue)\b", s)
+    PR = _RE_PR.match(s)
     if PR:
         action = "task_pause" if PR.group(1) == "pause" else "task_resume"
         tl = await mcp_call(ws, "task_list", {})
         live = [t["task_id"] for t in tl.get("tasks", [])]
-        if re.search(r"\b(all|every|everything)\b", s):
+        if _RE_ALL.search(s):
             ids = live
         else:
             # accept both naming conventions, prefer new "pin_N"
-            ids = re.findall(r"(?:blink_)?pin_\d+", s)
+            ids = _RE_TASK_IDS.findall(s)
             if not ids:
-                pin_refs = re.findall(r"pin\s*(\d+)", s)
+                pin_refs = _RE_PINS_REF.findall(s)
                 ids = []
                 for p in pin_refs:
                     ids.extend([f"pin_{p}", f"blink_pin_{p}"])
@@ -660,23 +687,19 @@ async def try_direct_command(ws, user_input: str):
     # Asymmetric keywords → skip Layer 1 so the LLM intent extractor (Layer 2)
     # can route to dispatch with on_ms/off_ms. Layer 1 here only handles
     # symmetric blink.
-    ASYMMETRIC = re.search(
-        r"\b(on\s*time|off\s*time|on\s*for|off\s*for|"
-        r"\d+\s*ms\s*(?:on|off|pulse|high|low)|pulse|duty|"
-        r"reduce.*(?:on|off)|change.*(?:on|off))\b", s
-    )
+    ASYMMETRIC = _RE_ASYMMETRIC.search(s)
     if ASYMMETRIC:
         pass  # fall through; Layer 2 will handle it
     elif ("blink" in s or "toggle" in s) and not STOP_VERB:
-        pins = [int(p) for p in re.findall(r"pin\s*(\d+)", s)]
+        pins = [int(p) for p in _RE_PINS_REF.findall(s)]
         if not pins and "led" in s:
             pins = [2]   # onboard LED
-        mp = re.search(r"every\s+(\d+(?:\.\d+)?)", s)
+        mp = _RE_BLINK_PERIOD.search(s)
         period = float(mp.group(1)) if mp else None
     # "now every 3 sec" / "change to 3 seconds" — reuse last blinked pin(s)
-    elif re.search(r"(?:every|to|delay of?|make it)\s+(\d+(?:\.\d+)?)\s*s", s) and _STATE.get("last_blink_pins"):
+    elif _RE_PERIOD_CHANGE.search(s) and _STATE.get("last_blink_pins"):
         pins = _STATE["last_blink_pins"]
-        period = float(re.search(r"(\d+(?:\.\d+)?)\s*s", s).group(1))
+        period = float(_RE_PERIOD_NUM.search(s).group(1))
 
     if pins:
         if period is None:
@@ -707,7 +730,7 @@ async def try_direct_command(ws, user_input: str):
         return "Deploy failed."
 
     # ── List tasks ───────────────────────────────────────────────────────────
-    if re.match(r"^(?:list\s+tasks?|tasks?|task\s+list|show\s+tasks?|what.*running)$", s):
+    if _RE_TASK_LIST.match(s):
         r = await mcp_call(ws, "task_list", {})
         tasks = r.get("tasks", [])
         if not tasks:
@@ -718,10 +741,10 @@ async def try_direct_command(ws, user_input: str):
     # (delete/stop handled earlier by the STOP_VERB block)
 
     # ── Recreate / again: "create both again", "redeploy", "do it again" ─────
-    if re.search(r"\b(again|recreate|redeploy|re-?run|restart)\b", s) and _STATE.get("last_tasks"):
+    if _RE_AGAIN.search(s) and _STATE.get("last_tasks"):
         recreated = []
         for tid in _STATE["last_tasks"]:
-            mm = re.match(r"(?:blink_)?pin_(\d+)", tid)
+            mm = _RE_BLINK_TASK.match(tid)
             if mm:
                 pin = int(mm.group(1))
                 period = _STATE.get(f"period_{pin}", 1.0)

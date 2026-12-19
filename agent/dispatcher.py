@@ -498,8 +498,8 @@ async def dispatch(ws, intent: dict) -> str:
                     # ENS160: AQI=2  TVOC=148ppb  eCO2=612ppm
                     for tok in line.split():
                         if   tok.startswith("AQI="):  row[3] = tok.split("=")[1]
-                        elif tok.startswith("TVOC="): row[4] = tok.split("=")[1].rstrip("ppb")
-                        elif tok.startswith("eCO2="): row[5] = tok.split("=")[1].rstrip("ppm")
+                        elif tok.startswith("TVOC="): row[4] = tok.split("=")[1].removesuffix("ppb")
+                        elif tok.startswith("eCO2="): row[5] = tok.split("=")[1].removesuffix("ppm")
             rows.append(row)
             print(f"  {i+1}/{count}: " + " | ".join(lines))
             if i < count - 1:

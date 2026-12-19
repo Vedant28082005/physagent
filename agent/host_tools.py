@@ -64,7 +64,7 @@ def host_save_csv(filename: str, headers: Iterable[str],
             w.writerow(list(headers))
         for row in rows:
             w.writerow(list(row))
-    return {"success": True, "path": str(path), "appended": True}
+    return {"success": True, "path": str(path), "bytes": path.stat().st_size, "appended": True}
 
 
 def host_save_json(filename: str, data: Any) -> dict:
