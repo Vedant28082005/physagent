@@ -32,7 +32,7 @@ PhysAgent has two halves:
 
 | Side | Stack |
 |---|---|
-| **Firmware** (on the ESP32) | ESP-IDF v5.2, FreeRTOS, **20 MCP tools** across 6 driver families, WebSocket JSON-RPC, autonomous task runtime with NVS persistence, peripheral driver registry |
+| **Firmware** (on the ESP32) | ESP-IDF v5.2, FreeRTOS, **25 MCP tools** across 7 driver families, WebSocket JSON-RPC, autonomous task runtime with NVS persistence, peripheral driver registry |
 | **Agent** (on your laptop) | Python 3.10+, local Llama 3 8B via Ollama (CUDA optional), three-layer HMI: regex fast-path → constrained JSON intent → deterministic dispatcher, sandboxed host file ops |
 
 ---
