@@ -23,7 +23,7 @@ Agent calls onewire_search → onewire_read_temp → loop deploy → gpio_write
 
 ## Current coverage (Phase 0–6 firmware)
 
-17 MCP tools across 4 peripheral families:
+25 MCP tools across 7 drivers:
 
 | Family | Tools | Use cases unlocked |
 |---|---|---|
