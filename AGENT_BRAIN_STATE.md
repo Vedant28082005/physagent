@@ -122,7 +122,7 @@ patterns to cover many phrasings ("delete X", "stop X", "delete all the tasks",
 
 ## 5. The ESP32 side (what the agent controls)
 
-17 MCP tools exposed over WebSocket JSON-RPC on port 8765:
+25 MCP tools exposed over WebSocket JSON-RPC on port 8765:
 `gpio_configure, gpio_write, gpio_read, pwm_configure, pwm_set_duty, pwm_stop,
 adc_read, manifest_get, i2c_init, i2c_scan, i2c_write, i2c_read,
 task_deploy, task_list, task_pause, task_resume, task_delete`
